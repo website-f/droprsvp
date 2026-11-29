@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\Order;
 use App\Support\Tracking;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 
@@ -248,6 +249,43 @@ class GoogleAnalytics
         $response = Http::timeout(10)->asJson()->post(self::DEBUG_ENDPOINT.'?'.$this->query(), $this->body($order, 'purchase', Tracking::payload($order), $order->paid_at));
 
         return (array) ($response->json('validationMessages') ?? []);
+    }
+
+    /**
+     * GA4's `sign_up`, sent from the server.
+     *
+     * It can't come from the browser: right after signing up the new account
+     * lands on a private page, where the tag is switched off (Tracking), so a
+     * client-side event never left. Joined to the visitor's GA session by the
+     * _ga cookies when they have them; sent after the response, and never
+     * allowed to fail a sign-up.
+     */
+    public function signUp(Request $request, string $method, string $role): void
+    {
+        // Dev and test sign-ups must never reach the real property.
+        if (! Tracking::serverSide() || app()->environment('local', 'testing')) {
+            return;
+        }
+
+        $ids = Tracking::gaIdsFrom($request);
+        $body = [
+            'client_id' => $ids['client_id'] ?? sprintf('%u', crc32((string) $request->session()->getId())).'.'.time(),
+            'events' => [['name' => 'sign_up', 'params' => array_filter([
+                'method' => $method,
+                'account_type' => $role,
+                'engagement_time_msec' => 1,
+                'session_id' => $ids['session_id'] ?? null,
+            ], fn ($v) => $v !== null)]],
+        ];
+        $url = self::ENDPOINT.'?'.$this->query();
+
+        defer(function () use ($url, $body) {
+            try {
+                Http::timeout(8)->asJson()->post($url, $body);
+            } catch (\Throwable $e) {
+                report($e);
+            }
+        });
     }
 
     private function send(Order $order, string $name, array $params, ?\DateTimeInterface $at = null): bool

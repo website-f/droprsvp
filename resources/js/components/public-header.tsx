@@ -31,10 +31,38 @@ function NavLink({ item, onClick }: { item: PublicNavItem; onClick?: () => void 
  * the cached `nav` shared prop (managed under Admin → Menu), so a page added to
  * the menu shows up here across the whole site.
  */
+/**
+ * The slim strip above the header (desktop): the region on the left, the
+ * admin's top-bar links on the right — Become an organizer, Help, Contact…
+ * (Admin → Content → Menu → Top bar).
+ */
+function TopBar({ links }: { links: PublicNavItem[] }) {
+    const { auth } = usePage().props;
+    const link = 'text-xs font-medium text-foreground/70 transition-colors hover:text-foreground';
+
+    return (
+        <div className="hidden border-b border-border/60 bg-muted/40 md:block">
+            <div className="mx-auto flex h-9 max-w-6xl items-center justify-between gap-4 px-6">
+                <RegionSwitcher compact />
+                <nav aria-label="Quick links" className="ml-auto flex min-w-0 items-center gap-5">
+                    {auth?.user && <Link href={dashboard()} className={link}>Dashboard</Link>}
+                    {links.map((item, i) => (
+                        item.url.startsWith('/') && !item.new_tab
+                            ? <Link key={`t-${item.url}-${i}`} href={item.url} className={link}>{item.label}</Link>
+                            : <a key={`t-${item.url}-${i}`} href={item.url} className={link} {...(item.new_tab ? { target: '_blank', rel: 'noopener' } : {})}>{item.label}</a>
+                    ))}
+                    <AppearanceToggle className="size-7" />
+                </nav>
+            </div>
+        </div>
+    );
+}
+
 export function PublicHeader() {
-    const { auth, nav, branding } = usePage().props;
+    const { auth, nav, branding, topbar } = usePage().props;
     const regionCount = ((usePage().props as { regions?: unknown[] }).regions ?? []).length;
     const items = (nav ?? []) as PublicNavItem[];
+    const topLinks = (topbar ?? []) as PublicNavItem[];
     const [open, setOpen] = useState(false);
     // Mobile: search + location are hidden until the search icon is tapped, then
     // they slide open full-width. Keeps the small-screen header uncluttered.
@@ -56,6 +84,7 @@ export function PublicHeader() {
     return (
         <>
         <header className="sticky top-0 z-30 border-b border-border bg-background/85 backdrop-blur">
+            <TopBar links={topLinks} />
             {/* Tighter on a phone: logo, four 40px buttons, the gaps and the
                 side padding came to more than a 390px screen, so the row
                 overflowed and pushed the menu button half off the edge. */}
@@ -75,8 +104,9 @@ export function PublicHeader() {
                 <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2 md:ml-0">
                     {/* In the menu on a phone, where the bar has no room for them. */}
                     <RegionAutoDetect />
-                    <RegionSwitcher className="hidden sm:flex" />
-                    <AppearanceToggle className="hidden sm:inline-flex" />
+                    {/* From md up these live in the top strip instead. */}
+                    <RegionSwitcher className="hidden sm:flex md:hidden" />
+                    <AppearanceToggle className="hidden sm:inline-flex md:hidden" />
                     {auth?.user && <MessagesButton />}
                     {auth?.user && <NotificationBell />}
                     {/* Search toggle (mobile only) */}
@@ -90,7 +120,8 @@ export function PublicHeader() {
                         {searchOpen ? <X className="size-5" /> : <Search className="size-5" />}
                     </button>
                     <div className="hidden items-center gap-2 md:flex">
-                        <Link href={`/${region()}/help/`} className="mr-1 text-sm font-medium text-foreground/70 transition-colors hover:text-foreground">Help</Link>
+                        {/* Help, Contact… are in the top strip now. */}
+                        {topLinks.length === 0 && <Link href={`/${region()}/help/`} className="mr-1 text-sm font-medium text-foreground/70 transition-colors hover:text-foreground">Help</Link>}
                         {auth?.user ? (
                             <Button asChild><Link href={dashboard()}>Dashboard</Link></Button>
                         ) : (
@@ -131,6 +162,15 @@ export function PublicHeader() {
                                 <NavLink item={item} onClick={() => setOpen(false)} />
                             </div>
                         ))}
+                        {topLinks.length > 0 && (
+                            <div className="mt-1 border-t border-border pt-2">
+                                {topLinks.map((item, i) => (
+                                    <div key={`mt-${item.url}-${i}`} className="py-1.5">
+                                        <NavLink item={item} onClick={() => setOpen(false)} />
+                                    </div>
+                                ))}
+                            </div>
+                        )}
                         {regionCount > 1 && (
                             <div className="flex items-center justify-between gap-3 py-1.5 sm:hidden">
                                 <span className="text-sm text-foreground/70">Region</span>

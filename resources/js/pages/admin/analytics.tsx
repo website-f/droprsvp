@@ -1,5 +1,5 @@
 import { Head, Link, router } from '@inertiajs/react';
-import { ArrowUpDown, CalendarCheck, CalendarDays, ChartColumn, Download, Eye, Repeat, Search, ShoppingBag, Store, Ticket, UserPlus, Users, Wallet } from 'lucide-react';
+import { ArrowUpDown, CalendarCheck, CalendarDays, ChartColumn, Download, Eye, PiggyBank, Repeat, Search, ShoppingBag, Store, Ticket, UserPlus, Users, Wallet } from 'lucide-react';
 import { useState } from 'react';
 import { AnalyticsToolbar, AudienceFilters } from '@/components/analytics-toolbar';
 import { BarsChart, CountArea, DonutChart, MetricToggle, PALETTE, RevenueBars, TrendChart } from '@/components/charts';
@@ -16,7 +16,15 @@ import { Button } from '@/components/ui/button';
 
 interface Slice { name: string; value: number }
 interface Reach { date: string; impressions: number; clicks: number }
-interface EventRow { slug: string; title: string; status: string; when: string | null; impressions: number; clicks: number; ctr: number; sold: number; revenue: number; abandoned: number }
+interface Payout { owed: number; paid: number; status: 'paid' | 'requested' | 'partial' | 'unpaid' | 'none'; label: string }
+interface EventRow { slug: string; title: string; status: string; when: string | null; impressions: number; clicks: number; ctr: number; sold: number; revenue: number; profit?: number; payout?: Payout | null; abandoned: number }
+
+const PAYOUT_TONE: Record<string, string> = {
+    paid: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300',
+    requested: 'bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-300',
+    partial: 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300',
+    unpaid: 'bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300',
+};
 interface Paginated extends Paginator { data: EventRow[]; prev_page_url: string | null; next_page_url: string | null; current_page: number; last_page: number; total: number }
 interface Filters { q: string; sort: string; dir: string; status: string; category: string; city: string; source: string; region?: string; period: string; from: string; to: string; periodLabel: string }
 interface People {
@@ -33,7 +41,7 @@ interface Props {
     topCustomers: Customer[];
     topOrganizers: Organizer[];
     gaTally: GaTallyData;
-    kpis: { events: number; published: number; users: number; tickets: number; revenue: number; impressions: number };
+    kpis: { events: number; published: number; users: number; tickets: number; revenue: number; impressions: number; profit?: number; profit_breakdown?: { fees: number; boosts: number; premium: number } };
     reach: Reach[];
     revenue: { date: string; revenue: number }[];
     topEvents: Slice[];
@@ -50,11 +58,11 @@ interface Props {
 
 const rm = (n: number) => `RM ${n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
-function Kpi({ icon: Icon, label, value, tint }: { icon: typeof Eye; label: string; value: string; tint: string }) {
+function Kpi({ icon: Icon, label, value, tint, hint }: { icon: typeof Eye; label: string; value: string; tint: string; hint?: string }) {
     return (
-        <div className="rounded-2xl border border-border bg-card p-4 shadow-sm">
+        <div className="rounded-2xl border border-border bg-card p-4 shadow-sm" title={hint}>
             <span className="flex size-9 items-center justify-center rounded-xl" style={{ backgroundColor: `${tint}1f`, color: tint }}><Icon className="size-4" /></span>
-            <div className="mt-3 text-2xl font-bold tracking-tight">{value}</div>
+            <div className="mt-3 break-words text-2xl font-bold tracking-tight">{value}</div>
             <div className="text-xs text-muted-foreground">{label}</div>
         </div>
     );
@@ -139,14 +147,23 @@ export default function AdminAnalytics({ funnel, people, topCustomers, topOrgani
                     </div>
                 </div>
 
-                <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
-                    <Kpi icon={CalendarDays} label="Events" value={kpis.events.toLocaleString()} tint={PALETTE[0]} />
-                    <Kpi icon={CalendarCheck} label="Published" value={kpis.published.toLocaleString()} tint={PALETTE[2]} />
-                    <Kpi icon={Users} label="Users" value={kpis.users.toLocaleString()} tint={PALETTE[4]} />
-                    <Kpi icon={Ticket} label="Tickets sold" value={kpis.tickets.toLocaleString()} tint={PALETTE[3]} />
-                    <Kpi icon={Wallet} label="Revenue" value={rm(kpis.revenue)} tint={PALETTE[6]} />
+                {/* Every card follows the period and the filters above. */}
+                <p className="mb-2 text-xs text-muted-foreground">Showing {filters.periodLabel}{filters.region || filters.city || filters.source ? ' · filtered' : ''}</p>
+                <div className="grid grid-cols-2 gap-4 sm:grid-cols-4 lg:grid-cols-7">
+                    <Kpi icon={CalendarDays} label="New events" value={kpis.events.toLocaleString()} tint={PALETTE[0]} hint="Events created in this period" />
+                    <Kpi icon={CalendarCheck} label="Published" value={kpis.published.toLocaleString()} tint={PALETTE[2]} hint="Of those, now live" />
+                    <Kpi icon={Users} label="New users" value={kpis.users.toLocaleString()} tint={PALETTE[4]} hint="Signed up in this period" />
+                    <Kpi icon={Ticket} label="Tickets sold" value={kpis.tickets.toLocaleString()} tint={PALETTE[3]} hint="Tickets from orders paid in this period" />
+                    <Kpi icon={Wallet} label="Revenue" value={rm(kpis.revenue)} tint={PALETTE[6]} hint="Ticket sales paid in this period, less refunds" />
+                    <Kpi icon={PiggyBank} label="Platform profit" value={rm(kpis.profit ?? 0)} tint={PALETTE[1]}
+                        hint={kpis.profit_breakdown ? `Fees ${rm(kpis.profit_breakdown.fees)} · Boosts ${rm(kpis.profit_breakdown.boosts)} · Premium ${rm(kpis.profit_breakdown.premium)}` : undefined} />
                     <Kpi icon={Eye} label="Impressions" value={kpis.impressions.toLocaleString()} tint={PALETTE[5]} />
                 </div>
+                {kpis.profit_breakdown && (
+                    <p className="mt-2 text-xs text-muted-foreground">
+                        Profit = ticket fees {rm(kpis.profit_breakdown.fees)} + event boosts {rm(kpis.profit_breakdown.boosts)} + premium {rm(kpis.profit_breakdown.premium)}.
+                    </p>
+                )}
 
                 <div className="mt-6 grid grid-cols-1 gap-4 lg:grid-cols-2">
                     <section className="rounded-2xl border border-border bg-card p-5 shadow-sm">
@@ -293,13 +310,15 @@ export default function AdminAnalytics({ funnel, people, topCustomers, topOrgani
                                     <Th label="CTR" className="text-right" />
                                     <Th label="Sold" k="sold" activeSort={filters.sort} onSort={sortBy} className="text-right" />
                                     <Th label="Revenue" k="revenue" activeSort={filters.sort} onSort={sortBy} className="text-right" />
+                                    <Th label="Our profit" k="profit" activeSort={filters.sort} onSort={sortBy} className="text-right" />
+                                    <Th label="Organizer payout" />
                                     <Th label="Abandoned" k="abandoned" activeSort={filters.sort} onSort={sortBy} className="text-right" />
                                     <th className="px-3 py-2" />
                                 </tr>
                             </thead>
                             <tbody>
                                 {events.data.length === 0 && (
-                                    <tr><td colSpan={10} className="px-3 py-10 text-center text-muted-foreground">No events match your search.</td></tr>
+                                    <tr><td colSpan={12} className="px-3 py-10 text-center text-muted-foreground">No events match your search.</td></tr>
                                 )}
                                 {events.data.map((e) => (
                                     <tr key={e.slug} className="border-b border-border/60 last:border-0 hover:bg-muted/40">
@@ -311,6 +330,16 @@ export default function AdminAnalytics({ funnel, people, topCustomers, topOrgani
                                         <td className="px-3 py-2 text-right tabular-nums">{e.ctr}%</td>
                                         <td className="px-3 py-2 text-right tabular-nums">{e.sold.toLocaleString()}</td>
                                         <td className="px-3 py-2 text-right font-medium tabular-nums">{rm(e.revenue)}</td>
+                                        <td className="px-3 py-2 text-right tabular-nums text-emerald-700 dark:text-emerald-400">{rm(e.profit ?? 0)}</td>
+                                        <td className="whitespace-nowrap px-3 py-2">
+                                            {e.payout && e.payout.status !== 'none'
+                                                ? (
+                                                    <span title={`Owed ${rm(e.payout.owed)} · paid ${rm(e.payout.paid)}`} className={`rounded-full px-2 py-0.5 text-xs font-medium ${PAYOUT_TONE[e.payout.status] ?? 'bg-muted'}`}>
+                                                        {e.payout.label}{e.payout.status === 'partial' ? ` · ${rm(e.payout.paid)} of ${rm(e.payout.owed)}` : ''}
+                                                    </span>
+                                                )
+                                                : <span className="text-muted-foreground">—</span>}
+                                        </td>
                                         <td className="px-3 py-2 text-right tabular-nums">
                                             {e.abandoned > 0
                                                 ? <Link href={`/admin/analytics/abandoned?${windowQs}&event=${encodeURIComponent(e.slug)}`} className="text-rose-600 hover:underline dark:text-rose-400">{e.abandoned.toLocaleString()}</Link>

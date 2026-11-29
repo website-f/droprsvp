@@ -1,4 +1,4 @@
-import { Head, router, useForm } from '@inertiajs/react';
+import { Head, Link, router, useForm } from '@inertiajs/react';
 import { ArrowDown, ArrowUp, ExternalLink, GripVertical, Pencil, Plus, Trash2, X } from 'lucide-react';
 import { useState } from 'react';
 import { useConfirm } from '@/components/confirm-dialog';
@@ -11,8 +11,15 @@ interface Quick { label: string; url: string }
 
 const field = 'h-10 w-full rounded-lg border border-input bg-background px-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/20';
 
-export default function MenuManager({ items, pages, builtins }: { items: Item[]; pages: Quick[]; builtins: Quick[] }) {
+const LOCATIONS = [
+    { key: 'header', label: 'Main menu', hint: 'The links in the main header bar, next to the search.' },
+    { key: 'topbar', label: 'Top bar', hint: 'The slim strip above the header — region on the left, these links on the right (e.g. Become an organizer, Help, Contact).' },
+];
+
+export default function MenuManager({ items, pages, builtins, location = 'header' }: { items: Item[]; pages: Quick[]; builtins: Quick[]; location?: string }) {
     const add = useForm({ label: '', url: '', new_tab: false });
+    // Every write goes to the menu being viewed.
+    add.transform((d) => ({ ...d, location }));
     const [editingId, setEditingId] = useState<number | null>(null);
     const confirm = useConfirm();
 
@@ -52,9 +59,18 @@ return;
                 <div className="mb-2">
                     <h1 className="text-2xl font-bold tracking-tight">Navigation menu</h1>
                     <p className="mt-1 text-sm text-muted-foreground">
-                        These links appear in the header and footer across the public site. Add your pages here so visitors can find them.
+                        These links appear across the public site. Add your pages here so visitors can find them.
                     </p>
                 </div>
+                <div className="mt-4 flex flex-wrap gap-2">
+                    {LOCATIONS.map((l) => (
+                        <Link key={l.key} href={l.key === 'header' ? '/admin/cms/menu' : `/admin/cms/menu?location=${l.key}`} preserveScroll
+                            className={`rounded-full border px-4 py-1.5 text-sm transition-colors ${location === l.key ? 'border-foreground bg-foreground text-background' : 'border-border hover:border-foreground/40'}`}>
+                            {l.label}
+                        </Link>
+                    ))}
+                </div>
+                <p className="mt-2 text-xs text-muted-foreground">{LOCATIONS.find((l) => l.key === location)?.hint}</p>
 
                 <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-[1fr_320px]">
                     {/* Current menu */}

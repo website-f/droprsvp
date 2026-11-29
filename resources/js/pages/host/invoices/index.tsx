@@ -23,9 +23,15 @@ export default function HostInvoices({ payouts, events }: Props) {
         <>
             <Head title="Invoices" />
             <div className="mx-auto w-full max-w-4xl flex-1 p-4">
-                <div className="mb-6">
-                    <h1 className="text-2xl font-bold tracking-tight">Invoices</h1>
-                    <p className="text-sm text-muted-foreground">Attendee invoices for each of your events, and your payout invoices.</p>
+                <div className="mb-6 flex flex-wrap items-start justify-between gap-3">
+                    <div className="min-w-0">
+                        <h1 className="text-2xl font-bold tracking-tight">Invoices</h1>
+                        <p className="text-sm text-muted-foreground">Attendee invoices for each of your events, and your payout invoices.</p>
+                    </div>
+                    {/* Every event, not just this page: sales, refunds, fee and your share. */}
+                    <Button asChild variant="outline">
+                        <a href="/host/invoices/export"><Download className="size-4" /> Export CSV</a>
+                    </Button>
                 </div>
 
                 <div className="mb-6 flex gap-1 border-b border-border">

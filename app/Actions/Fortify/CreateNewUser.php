@@ -6,6 +6,7 @@ use App\Concerns\PasswordValidationRules;
 use App\Concerns\ProfileValidationRules;
 use App\Mail\WelcomeMail;
 use App\Models\User;
+use App\Services\GoogleAnalytics;
 use App\Support\Edm\Consent;
 use App\Support\Mailer;
 use App\Support\PlatformAlert;
@@ -54,6 +55,9 @@ class CreateNewUser implements CreatesNewUsers
 
         // Warm welcome (deferred, non-fatal — a mail hiccup must not block sign-up).
         Mailer::defer($user->email, new WelcomeMail($user));
+
+        // The finish line of the sign-up funnel, for Google Analytics.
+        app(GoogleAnalytics::class)->signUp(request(), 'email', 'attendee');
 
         // ...and tell our side. Previously only the new user heard about it.
         PlatformAlert::raise(

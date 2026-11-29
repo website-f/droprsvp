@@ -4,6 +4,7 @@ import { Pagination } from '@/components/pagination';
 import type { Paginator } from '@/components/pagination';
 import { ResponsiveTable } from '@/components/responsive-table';
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 import { money } from '@/lib/money';
 
 interface TypeLine { name: string; quantity: number; unit_price: number }
@@ -24,9 +25,15 @@ export default function EventInvoices({ event, orders, byType }: Props) {
                         <h1 className="text-2xl font-bold tracking-tight">{event.title}</h1>
                         <p className="text-sm text-muted-foreground">Every attendee invoice for this event.</p>
                     </div>
-                    <div className="rounded-xl border border-border bg-card px-4 py-2 text-right">
-                        <div className="text-xs uppercase tracking-wide text-muted-foreground">Gross revenue</div>
-                        <div className="text-lg font-bold tabular-nums">{money(event.gross, event.currency)}</div>
+                    <div className="flex flex-wrap items-center gap-3">
+                        {/* All of this event's invoices, not just this page. */}
+                        <Button asChild variant="outline">
+                            <a href={`/host/invoices/events/${event.slug}/export`}><Download className="size-4" /> Export CSV</a>
+                        </Button>
+                        <div className="rounded-xl border border-border bg-card px-4 py-2 text-right">
+                            <div className="text-xs uppercase tracking-wide text-muted-foreground">Gross revenue</div>
+                            <div className="text-lg font-bold tabular-nums">{money(event.gross, event.currency)}</div>
+                        </div>
                     </div>
                 </div>
 

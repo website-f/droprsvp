@@ -1,6 +1,7 @@
 import { Head, Link, router } from '@inertiajs/react';
 import { Download, Mail, Phone, Search, Users } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { CustomerProfile } from '@/components/customer-profile';
 import { AppSelect } from '@/components/ui/app-select';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
@@ -32,7 +33,26 @@ const SORTS = [
  */
 export default function Customers({ customers, totals, filters, events }: Props) {
     const [q, setQ] = useState(filters.q);
+    const [open, setOpen] = useState<string | null>(null);
     const first = useRef(true);
+
+    // A row opens that customer's details; links inside it (mail, call) still just work.
+    const rowProps = (email: string) => ({
+        role: 'button',
+        tabIndex: 0,
+        'aria-label': `View details for ${email}`,
+        onClick: (e: React.MouseEvent) => {
+            if (!(e.target as HTMLElement).closest('a')) {
+                setOpen(email);
+            }
+        },
+        onKeyDown: (e: React.KeyboardEvent) => {
+            if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+                e.preventDefault();
+                setOpen(email);
+            }
+        },
+    });
 
     const go = (patch: Partial<Props['filters']>) => {
         const next = { ...filters, q, ...patch };
@@ -66,7 +86,7 @@ export default function Customers({ customers, totals, filters, events }: Props)
                         <a href={exportUrl}><Download className="size-4" /> Export CSV</a>
                     </Button>
                 </div>
-                <p className="mb-5 text-sm text-muted-foreground">Everyone who has bought a ticket to your events, one row per person. The export includes the filters you have set.</p>
+                <p className="mb-5 text-sm text-muted-foreground">Everyone who has bought a ticket to your events, one row per person. Tap someone to see everything they told you. The export includes the filters you have set.</p>
 
                 <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
                     {[
@@ -108,7 +128,7 @@ export default function Customers({ customers, totals, filters, events }: Props)
                         {/* Phones: one card per person. */}
                         <ul className="grid gap-2 md:hidden">
                             {customers.data.map((c) => (
-                                <li key={c.email} className="rounded-xl border border-border bg-card p-4">
+                                <li key={c.email} {...rowProps(c.email)} className="cursor-pointer rounded-xl border border-border bg-card p-4 outline-none hover:bg-muted/30 focus-visible:ring-[3px] focus-visible:ring-ring/20">
                                     <div className="flex items-start justify-between gap-3">
                                         <div className="min-w-0">
                                             <div className="font-medium [overflow-wrap:anywhere]">{c.name}</div>
@@ -144,7 +164,7 @@ export default function Customers({ customers, totals, filters, events }: Props)
                                 </thead>
                                 <tbody>
                                     {customers.data.map((c) => (
-                                        <tr key={c.email} className="border-b border-border/60 align-top last:border-0">
+                                        <tr key={c.email} {...rowProps(c.email)} className="cursor-pointer border-b border-border/60 align-top outline-none last:border-0 hover:bg-muted/30 focus-visible:bg-muted/40">
                                             <td className="px-4 py-3">
                                                 <div className="font-medium">{c.name}</div>
                                                 <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
@@ -182,6 +202,7 @@ export default function Customers({ customers, totals, filters, events }: Props)
                     </>
                 )}
             </div>
+            <CustomerProfile email={open} onClose={() => setOpen(null)} />
         </>
     );
 }

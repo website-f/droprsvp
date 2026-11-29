@@ -42,7 +42,7 @@ export function whatsappUrl(phone: string): string | null {
     return `https://wa.me/${international}`;
 }
 
-function initials(name: string): string {
+export function initials(name: string): string {
     return name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]?.toUpperCase()).join('') || '?';
 }
 
@@ -226,7 +226,7 @@ export function AttendeeProfile({
     );
 }
 
-function Section({ icon, title, children }: { icon: React.ReactNode; title: string; children: React.ReactNode }) {
+export function Section({ icon, title, children }: { icon: React.ReactNode; title: string; children: React.ReactNode }) {
     return (
         <section className="grid gap-2">
             <h3 className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">{icon} {title}</h3>
@@ -252,7 +252,7 @@ function Missing({ label }: { label: string }) {
     return <p className="rounded-lg border border-dashed border-border px-3 py-2 text-sm text-muted-foreground">{label}</p>;
 }
 
-function Detail({ label, value, mono, icon }: { label: string; value: string | null | undefined; mono?: boolean; icon?: React.ReactNode }) {
+export function Detail({ label, value, mono, icon }: { label: string; value: string | null | undefined; mono?: boolean; icon?: React.ReactNode }) {
     return (
         <div className="min-w-0">
             <dt className="text-xs text-muted-foreground">{label}</dt>

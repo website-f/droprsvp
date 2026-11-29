@@ -4,6 +4,7 @@ namespace App\Http\Middleware;
 
 use App\Models\AppNotification;
 use App\Models\CmsPost;
+use App\Models\ContactMessage;
 use App\Models\MenuItem;
 use App\Services\Chat\Messenger;
 use App\Support\Chat\PollToken;
@@ -59,6 +60,10 @@ class HandleInertiaRequests extends Middleware
                 // Admin nav visibility: staff see only their granted sections; superadmin all.
                 'is_admin' => RolePermissions::isAdmin($request->user()),
                 'admin_sections' => RolePermissions::allowedSections($request->user()),
+                // Open contact-form messages, as a badge on the admin menu item.
+                'contact_open' => fn () => in_array('contact', RolePermissions::allowedSections($request->user()), true)
+                    ? ContactMessage::whereNull('handled_at')->count()
+                    : 0,
                 'must_set_password' => (bool) $request->user()?->must_set_password,
                 // Organizer email marketing: shown, shown locked (Premium would
                 // unlock it), or hidden — per the rules a superadmin sets.
@@ -97,6 +102,8 @@ class HandleInertiaRequests extends Middleware
             'sidebarOpen' => ! $request->hasCookie('sidebar_state') || $request->cookie('sidebar_state') === 'true',
             // Public site navigation (cached; edited under Admin → Menu).
             'nav' => MenuItem::header(),
+            // The slim strip above the header: region on the left, these on the right.
+            'topbar' => MenuItem::topbar(),
             // Footer config (cached; edited under Admin → Footer).
             'footer' => SiteContent::footer(),
             // Latest posts for the footer's "From the blog" column (cached).

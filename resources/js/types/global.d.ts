@@ -15,6 +15,8 @@ declare module '@inertiajs/core' {
             auth: Auth;
             sidebarOpen: boolean;
             nav: PublicNavItem[];
+            /** Links on the right of the slim strip above the header (Admin → Menu → Top bar). */
+            topbar?: PublicNavItem[];
             footer: FooterConfig;
             /** Newest posts for the footer's "From the blog" column. */
             footerPosts: { title: string; slug: string }[];

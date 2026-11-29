@@ -214,6 +214,12 @@ class User extends Authenticatable implements PasskeyUser
         return $this->hasMany(Event::class);
     }
 
+    /** Money paid (or being paid) out to this organizer. */
+    public function payouts(): HasMany
+    {
+        return $this->hasMany(Payout::class);
+    }
+
     /** In-app bell notifications (distinct from Laravel's Notifiable channel). */
     public function appNotifications(): HasMany
     {

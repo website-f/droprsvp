@@ -7,8 +7,12 @@ use App\Models\Event;
 use App\Models\Order;
 use App\Models\Payout;
 use App\Support\CountryRates;
+use App\Support\Csv;
 use App\Support\Dates;
+use App\Support\PaymentMethod;
 use Illuminate\Http\Request;
+use Illuminate\Support\Str;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
  * The organizer's invoice hub — distinct from the buyer's "my invoices" (which
@@ -114,5 +118,124 @@ class InvoiceController extends Controller
             'orders' => $orders,
             'byType' => $byType,
         ]);
+    }
+
+    /**
+     * Every event as a CSV row for the organizer's books: what buyers paid,
+     * what went back, the platform's commission and the organizer's share.
+     *
+     * The same arithmetic as the page and the Finance page (PayoutService):
+     * net = total − fees − refunded_amount over PAID orders. Gross and refunds
+     * also count fully refunded orders (their total is refunded in full and
+     * their fee is zeroed), so a refund shows in both columns and nets to
+     * nothing — Gross − Refunds − Fee = Net on every row.
+     */
+    public function exportIndex(Request $request): StreamedResponse
+    {
+        $ownerIds = $request->user()->manageableOwnerIds();
+        $settled = fn ($q) => $q->whereIn('status', ['paid', 'refunded']);
+        $paid = fn ($q) => $q->where('status', 'paid');
+
+        return response()->streamDownload(function () use ($ownerIds, $settled, $paid) {
+            $out = fopen('php://output', 'w');
+            fwrite($out, "\xEF\xBB\xBF"); // Excel reads UTF-8 titles correctly with a BOM
+            fputcsv($out, ['Event', 'Date', 'Status', 'Tickets sold', 'Gross sales', 'Refunds', 'Platform fee', 'Net to organizer', 'Currency']);
+
+            Event::whereIn('user_id', $ownerIds)
+                ->withCount(['tickets as sold' => fn ($q) => $q->whereIn('status', ['valid', 'checked_in'])])
+                ->withSum(['orders as gross' => $settled], 'total')
+                ->withSum(['orders as refunds' => $settled], 'refunded_amount')
+                ->withSum(['orders as platform_fee' => $paid], 'fees')
+                ->withSum(['orders as net' => $paid], \DB::raw('total - fees - refunded_amount'))
+                ->orderByRaw('starts_at is null, starts_at desc')
+                ->orderBy('id')
+                ->chunk(200, function ($events) use ($out) {
+                    foreach ($events as $e) {
+                        fputcsv($out, Csv::row([
+                            $e->title,
+                            $e->starts_at?->setTimezone($e->timezone ?: config('app.timezone'))->format('Y-m-d'),
+                            $e->status,
+                            (int) $e->sold,
+                            $this->amount($e->gross),
+                            $this->amount($e->refunds),
+                            $this->amount($e->platform_fee),
+                            $this->amount($e->net),
+                            CountryRates::forEvent($e)['currency'],
+                        ]));
+                    }
+                });
+
+            fclose($out);
+        }, 'invoices-'.now()->format('Y-m-d').'.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);
+    }
+
+    /**
+     * One event's attendee invoices as a CSV — one row per order, the same
+     * orders the page lists (paid and refunded), with the money broken down
+     * the way an accountant reconciles it.
+     */
+    public function exportEvent(Request $request, Event $event): StreamedResponse
+    {
+        $this->authorize('update', $event);
+
+        return response()->streamDownload(function () use ($event) {
+            $out = fopen('php://output', 'w');
+            fwrite($out, "\xEF\xBB\xBF");
+            fputcsv($out, [
+                'Reference', 'Date', 'Buyer name', 'Email', 'Phone', 'Ticket types', 'Tickets',
+                'Subtotal', 'Discount', 'Tax', 'Total', 'Refunded', 'Platform fee', 'Net to organizer',
+                'Currency', 'Status', 'Payment method',
+            ]);
+
+            $event->orders()
+                ->whereIn('status', ['paid', 'refunded'])
+                ->withCount('tickets')
+                ->with('items:id,order_id,name,quantity')
+                ->orderBy('paid_at')
+                ->orderBy('id')
+                ->chunk(500, function ($orders) use ($out, $event) {
+                    foreach ($orders as $o) {
+                        fputcsv($out, Csv::row([
+                            $o->reference,
+                            $o->paid_at?->setTimezone($event->timezone ?: config('app.timezone'))->format('Y-m-d H:i'),
+                            $o->buyer_name,
+                            $o->buyer_email,
+                            $o->buyer_phone,
+                            $o->items->map(fn ($i) => $i->name.((int) $i->quantity > 1 ? ' x'.(int) $i->quantity : ''))->implode('; '),
+                            (int) $o->tickets_count,
+                            $this->amount($o->subtotal),
+                            $this->amount($o->discount),
+                            $this->amount($o->tax),
+                            $this->amount($o->total),
+                            $this->amount($o->refunded_amount),
+                            $this->amount($o->fees),
+                            // What this order settles to the organizer (PayoutService).
+                            $this->amount($o->status === 'paid' ? (float) $o->total - (float) $o->fees - (float) $o->refunded_amount : 0),
+                            $o->currency ?: 'MYR',
+                            $o->status,
+                            $this->paymentMethod($o),
+                        ]));
+                    }
+                });
+
+            fclose($out);
+        }, 'invoices-'.$event->slug.'-'.now()->format('Y-m-d').'.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);
+    }
+
+    private function amount(mixed $value): string
+    {
+        return number_format(round((float) ($value ?? 0), 2), 2, '.', '');
+    }
+
+    /** "Online banking (FPX) - Maybank", "Card - Visa", "Free". */
+    private function paymentMethod(Order $o): string
+    {
+        $described = PaymentMethod::describe($o->payment_method, $o->payment_brand);
+
+        if ($described) {
+            return $described['label'].($described['brand_label'] ? ' - '.$described['brand_label'] : '');
+        }
+
+        return (float) $o->total <= 0 ? 'Free' : ($o->gateway ? Str::headline($o->gateway) : '');
     }
 }

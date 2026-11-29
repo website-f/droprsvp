@@ -54,7 +54,7 @@ class TrackingScopeTest extends TestCase
             '/settings', '/settings/profile',
             '/my/tickets', '/my/orders/5/receipt',
             '/notifications', '/following', '/premium',
-            '/login', '/register', '/set-password', '/auth/google/callback',
+            '/login', '/set-password', '/auth/google/callback',
         ];
 
         foreach ($private as $path) {
@@ -70,6 +70,8 @@ class TrackingScopeTest extends TestCase
             '/', '/en-my/', '/en-my/all/', '/en-my/e/botc/', '/en-my/o/boardlah/',
             '/en-my/blog/', '/en-my/blog/a-post/', '/en-my/help/', '/en-my/contact/',
             '/checkout/DRSVP-ABC', '/orders/DRSVP-ABC', '/tickets/tok123',
+            // Sign-up is the top of the funnel and is measured.
+            '/register', '/signup', '/get-started',
             // Near-misses that must not be swept up by a sloppy prefix match.
             '/en-my/administrators/', '/en-my/hosting-tips/',
         ];

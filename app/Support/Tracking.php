@@ -39,7 +39,10 @@ class Tracking
         'notifications', 'notifications/*',
         'following',
         'profile/*',
-        'login', 'register', 'signup', 'get-started',
+        // Sign-up (register / signup / get-started) is NOT here: it is the top
+        // of the funnel — a form with nobody's data on it — and the client needs
+        // to see how many reach it and how many finish. Signing IN stays private.
+        'login',
         'forgot-password', 'reset-password/*', 'set-password',
         'confirm-password', 'two-factor-challenge', 'verify-email', 'verify-email/*',
         'auth/*',

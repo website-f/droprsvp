@@ -49,6 +49,12 @@ class PlatformAlert
         return Setting::get('support_email') ?: config('mail.from.address') ?: null;
     }
 
+    /** The bell only — for something that is already emailed on its own. */
+    public static function bell(string $type, string $title, ?string $body = null, ?string $url = null, string $level = 'info'): void
+    {
+        self::notifyAdmins($type, $title, $body, $url, $level);
+    }
+
     private static function notifyAdmins(string $type, string $title, ?string $body, ?string $url, string $level): void
     {
         try {

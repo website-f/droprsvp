@@ -132,7 +132,11 @@ export function AppSidebar() {
         : hostEdmNav.filter((i) => (i.href !== '/host/edm/automations' || edm?.automations) && (i.href !== '/host/edm/domains' || edm?.domains));
 
     // Staff only see sections they've been granted; superadmin gets everything.
-    const platformItems = platformNav.filter((i) => sections.includes(i.section));
+    const contactOpen = (auth as { contact_open?: number } | undefined)?.contact_open ?? 0;
+    const platformItems = platformNav
+        .filter((i) => sections.includes(i.section))
+        // Unanswered contact-form messages, counted on the menu item.
+        .map((i) => (i.href === '/admin/contact' && contactOpen > 0 ? { ...i, badge: contactOpen } : i));
     const { unread } = useChatStore();
     const youNav = ((isOrganizer || isAdmin) ? sellerNav : buyerNav).map((i) => (i.href === '/messages' ? { ...i, badge: unread } : i));
 

@@ -1,7 +1,9 @@
-import { Head, router, usePage } from '@inertiajs/react';
+import { Head, Link, router, usePage } from '@inertiajs/react';
 import { Banknote, CheckCircle2, FileImage, HandCoins, ImageUp, Loader2, Plus, RefreshCw, Search, Send, X, XCircle } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useConfirm } from '@/components/confirm-dialog';
+import { Pagination } from '@/components/pagination';
+import type { Paginator } from '@/components/pagination';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -270,7 +272,22 @@ function MarkPaid({ payout, onClose }: { payout: PayoutRow | null; onClose: () =
     );
 }
 
-export default function AdminPayouts({ payouts, sendEnabled, prefill = null }: { payouts: PayoutRow[]; sendEnabled: boolean; prefill?: OrganizerOption | null }) {
+type Tab = 'awaiting' | 'paid' | 'owed' | 'all';
+
+export default function AdminPayouts({ payouts: page, sendEnabled, prefill = null, tab = 'all', counts, totals, owed = [], filters }: {
+    payouts: Paginator & { data: PayoutRow[] }; sendEnabled: boolean; prefill?: OrganizerOption | null;
+    tab?: Tab; counts?: { awaiting: number; paid: number; all: number }; totals?: { awaiting: number; paid: number };
+    owed?: OrganizerOption[]; filters?: { q: string };
+}) {
+    const payouts = page.data ?? [];
+    const [q, setQ] = useState(filters?.q ?? '');
+    const go = (next: Tab, query = q) => router.get('/admin/payouts', { ...(next !== 'all' ? { status: next } : {}), ...(query ? { q: query } : {}) }, { preserveScroll: true, preserveState: true });
+    const TABS: { key: Tab; label: string }[] = [
+        { key: 'awaiting', label: `Not paid yet${counts ? ` (${counts.awaiting})` : ''}` },
+        { key: 'paid', label: `Paid${counts ? ` (${counts.paid})` : ''}` },
+        { key: 'owed', label: 'Owed, not requested' },
+        { key: 'all', label: `All${counts ? ` (${counts.all})` : ''}` },
+    ];
     const flash = usePage().props.flash as { success?: string } | undefined;
     const errors = usePage().props.errors as Record<string, string> | undefined;
     const confirm = useConfirm();
@@ -317,10 +334,66 @@ export default function AdminPayouts({ payouts, sendEnabled, prefill = null }: {
                     </div>
                 </div>
 
-                {payouts.length === 0 ? (
+                {/* Paid vs not paid, at a glance — and filters. */}
+                {totals && (
+                    <div className="mb-4 grid grid-cols-2 gap-3">
+                        <button type="button" onClick={() => go('awaiting')} className={cn('rounded-2xl border p-4 text-left shadow-sm transition-colors', tab === 'awaiting' ? 'border-foreground' : 'border-border hover:border-foreground/30')}>
+                            <div className="text-xs font-medium uppercase tracking-wide text-amber-600">Not paid yet</div>
+                            <div className="mt-1 text-xl font-bold tabular-nums">{money(totals.awaiting)}</div>
+                            <div className="text-xs text-muted-foreground">{counts?.awaiting ?? 0} request{counts?.awaiting === 1 ? '' : 's'} waiting</div>
+                        </button>
+                        <button type="button" onClick={() => go('paid')} className={cn('rounded-2xl border p-4 text-left shadow-sm transition-colors', tab === 'paid' ? 'border-foreground' : 'border-border hover:border-foreground/30')}>
+                            <div className="text-xs font-medium uppercase tracking-wide text-emerald-600">Paid</div>
+                            <div className="mt-1 text-xl font-bold tabular-nums">{money(totals.paid)}</div>
+                            <div className="text-xs text-muted-foreground">{counts?.paid ?? 0} payout{counts?.paid === 1 ? '' : 's'} done</div>
+                        </button>
+                    </div>
+                )}
+                <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="flex flex-wrap gap-2">
+                        {TABS.map((t) => (
+                            <button key={t.key} type="button" onClick={() => go(t.key)}
+                                className={cn('rounded-full border px-3.5 py-1.5 text-sm transition-colors', tab === t.key ? 'border-foreground bg-foreground text-background' : 'border-border hover:border-foreground/40')}>
+                                {t.label}
+                            </button>
+                        ))}
+                    </div>
+                    <form onSubmit={(e) => {
+                        e.preventDefault();
+                        go(tab, q);
+                    }} className="flex h-9 items-center gap-2 rounded-lg border border-border bg-card px-2.5 sm:w-64">
+                        <Search className="size-4 shrink-0 text-muted-foreground" />
+                        <input aria-label="Search payouts" className="w-full bg-transparent text-sm outline-none" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Organizer or reference…" />
+                    </form>
+                </div>
+
+                {tab === 'owed' ? (
+                    owed.length === 0 ? (
+                        <div className="rounded-xl border border-dashed border-border py-12 text-center text-sm text-muted-foreground">No organizer is owed money without a request in progress.</div>
+                    ) : (
+                        <div className="grid gap-3">
+                            <p className="text-xs text-muted-foreground">These organizers have money to collect but haven’t requested it. Pay them from here if you don’t want to wait.</p>
+                            {owed.map((o) => (
+                                <div key={o.id} className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border bg-card p-4 shadow-sm">
+                                    <div className="min-w-0">
+                                        <div className="font-medium">{o.name}</div>
+                                        <div className="text-xs text-muted-foreground">{o.email}{o.bank ? ` · ${o.bank.name} ${o.bank.account}` : ' · no bank details yet'}</div>
+                                    </div>
+                                    <div className="flex items-center gap-4">
+                                        <div className="text-right">
+                                            <div className="font-semibold tabular-nums">{money(o.available)}</div>
+                                            <div className="text-xs text-muted-foreground">available{o.clearing > 0 ? ` · ${money(o.clearing)} clearing` : ''}</div>
+                                        </div>
+                                        <Button asChild size="sm" variant="outline"><Link href={`/admin/payouts?organizer=${o.id}`}>Record a payout</Link></Button>
+                                    </div>
+                                </div>
+                            ))}
+                        </div>
+                    )
+                ) : payouts.length === 0 ? (
                     <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed border-border py-16 text-center">
                         <Banknote className="size-8 text-muted-foreground" />
-                        <p className="text-sm text-muted-foreground">No payouts yet.</p>
+                        <p className="text-sm text-muted-foreground">{tab === 'awaiting' ? 'Nothing waiting to be paid.' : tab === 'paid' ? 'No payouts paid yet.' : 'No payouts yet.'}</p>
                     </div>
                 ) : (
                     <div className="grid gap-3">
@@ -365,6 +438,7 @@ export default function AdminPayouts({ payouts, sendEnabled, prefill = null }: {
                         ))}
                     </div>
                 )}
+                {tab !== 'owed' && <Pagination paginator={page} noun="payouts" className="mt-6" />}
             </div>
 
             {recording && <RecordPayout open={recording} prefill={prefill} onClose={() => setRecording(false)} />}

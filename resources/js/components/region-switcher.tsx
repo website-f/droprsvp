@@ -1,5 +1,5 @@
 import { router, usePage } from '@inertiajs/react';
-import { Check, Globe, Search } from 'lucide-react';
+import { Check, ChevronDown, Globe, Search } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -45,7 +45,7 @@ export function regionHref(code: string): string {
  * The region picker in the public header: a flag button that opens a
  * searchable list of the regions the site runs in. Hidden when only one is on.
  */
-export function RegionSwitcher({ className, label = false }: { className?: string; label?: boolean }) {
+export function RegionSwitcher({ className, label = false, compact = false }: { className?: string; label?: boolean; compact?: boolean }) {
     const { region, regions = [] } = usePage().props as { region?: RegionOption; regions?: RegionOption[] };
     const [open, setOpen] = useState(false);
     const [q, setQ] = useState('');
@@ -79,10 +79,14 @@ export function RegionSwitcher({ className, label = false }: { className?: strin
                 }}
                 aria-label={`Region: ${region.name}. Change region`}
                 title={`${region.name} — change region`}
-                className={cn('flex h-10 items-center gap-1.5 rounded-lg border border-border px-2.5 text-sm font-medium transition-colors hover:bg-accent', className)}
+                className={cn(compact
+                    // The slim top strip: "🇲🇾 MY ⌄", no box.
+                    ? 'flex h-7 items-center gap-1.5 rounded-md px-1.5 text-xs font-medium text-foreground/80 transition-colors hover:bg-accent hover:text-foreground'
+                    : 'flex h-10 items-center gap-1.5 rounded-lg border border-border px-2.5 text-sm font-medium transition-colors hover:bg-accent', className)}
             >
-                <span className="text-base leading-none" aria-hidden>{region.flag}</span>
-                <span className={label ? '' : 'hidden lg:inline'}>{label ? region.name : region.country}</span>
+                <span className={compact ? 'text-sm leading-none' : 'text-base leading-none'} aria-hidden>{region.flag}</span>
+                <span className={label || compact ? '' : 'hidden lg:inline'}>{label ? region.name : region.country}</span>
+                {compact && <ChevronDown className="size-3 opacity-60" aria-hidden />}
             </button>
 
             <Dialog open={open} onOpenChange={setOpen}>

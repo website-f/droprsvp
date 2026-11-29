@@ -7,9 +7,11 @@ use App\Mail\ContactMessageMail;
 use App\Models\ContactMessage;
 use App\Models\Setting;
 use App\Support\Mailer;
+use App\Support\PlatformAlert;
 use App\Support\SeoManager;
 use App\Support\Url;
 use Illuminate\Http\Request;
+use Illuminate\Support\Str;
 
 class ContactController extends Controller
 {
@@ -63,6 +65,11 @@ class ContactController extends Controller
         ]);
 
         $message = ContactMessage::create($data);
+
+        // In the admins' bell too, linking to the inbox (Platform admin →
+        // Contact messages) — the email alone left people asking where the
+        // messages went.
+        PlatformAlert::bell('contact', 'New contact message from '.$data['name'], Str::limit($data['message'], 140), '/admin/contact?status=open');
 
         // Notify the support inbox. Non-fatal: the message is always stored, so a
         // missing/misconfigured mailer never blocks the visitor. Set support_email

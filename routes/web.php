@@ -461,10 +461,13 @@ Route::middleware(['auth', 'verified', EnsureAboutYou::class])->group(function (
         // Organizer money views: invoices (payout + per-event attendee invoices) + finance overview.
         Route::get('invoices', [InvoiceController::class, 'index'])->name('invoices.index');
         Route::get('invoices/events/{event}', [InvoiceController::class, 'event'])->name('invoices.event');
+        Route::get('invoices/export', [InvoiceController::class, 'exportIndex'])->name('invoices.export');
+        Route::get('invoices/events/{event}/export', [InvoiceController::class, 'exportEvent'])->name('invoices.event.export');
         Route::get('finance', [App\Http\Controllers\Host\FinanceController::class, 'index'])->name('finance.index');
         // Everyone who has bought from this organizer, across all their events.
         Route::get('customers', [CustomerController::class, 'index'])->name('customers.index');
         Route::get('customers/export', [CustomerController::class, 'export'])->name('customers.export');
+        Route::get('customers/detail', [CustomerController::class, 'show'])->name('customers.show');
 
         // Refund queue — approve/decline buyers' refund requests on the organizer's events.
         Route::get('refunds', [RefundController::class, 'index'])->name('refunds.index');

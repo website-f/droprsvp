@@ -16,6 +16,7 @@ use App\Support\AnalyticsWindow;
 use App\Support\AnswerInsights;
 use App\Support\CheckoutFunnel;
 use App\Support\CountryRates;
+use App\Support\EventPayoutStatus;
 use App\Support\PlatformInsights;
 use App\Support\Regions;
 use Illuminate\Database\Eloquent\Builder;
@@ -39,8 +40,10 @@ class AnalyticsController extends Controller
         $region = $this->regionFilter($request);
         $inRegion = fn ($q) => $region === '' ? $q : $q->whereIn('event_id', DB::table('events')->where('region', $region)->select('id'));
         $paid = $inRegion(Order::where('status', 'paid'));
-        // Sales-derived views (charts, demographics, top events) respect the window;
-        // the headline KPI cards stay as platform-wide totals.
+        // Everything on the page — the headline cards included — follows the
+        // period and the filters. The cards used to stay all-time totals
+        // whatever was picked, so "last 7 days" still showed every event and
+        // every ringgit ever, which read as wrong numbers.
         $paidInWindow = (clone $paid)->whereNotNull('paid_at')->whereBetween('paid_at', [$w['from'], $w['to']]);
 
         // Audience filters (city + traffic source) narrow the buyer-derived views.
@@ -67,14 +70,7 @@ class AnalyticsController extends Controller
             'topOrganizers' => PlatformInsights::topOrganizers($w, region: $region ?: null),
             // Sales in the books vs sales GA has been sent, by which path.
             'gaTally' => GoogleAnalytics::tally($w),
-            'kpis' => [
-                'events' => Event::when($region !== '', fn ($q) => $q->where('region', $region))->count(),
-                'published' => Event::where('status', 'published')->when($region !== '', fn ($q) => $q->where('region', $region))->count(),
-                'users' => User::count(),
-                'tickets' => $inRegion(Ticket::whereIn('status', ['valid', 'checked_in']))->count(),
-                'revenue' => (float) (clone $paid)->sum(\DB::raw('total - refunded_amount')),
-                'impressions' => (int) $inRegion(EventDailyStat::query())->sum('impressions'),
-            ],
+            'kpis' => $this->kpis($w, $region, $inRegion, $audience, $impressionsInWindow, $city !== '' || $source !== ''),
             'reach' => Analytics::reach($inRegion(EventDailyStat::query()), $w),
             'revenue' => Analytics::revenue($audience(Order::query()), $w),
             'topEvents' => $topEvents,
@@ -85,8 +81,7 @@ class AnalyticsController extends Controller
             ],
             // Advanced, scalable events table: window + search + status + category
             // + sort + paginate — replaces the old "pick from every event" dropdown.
-            'events' => $this->eventsQuery($request, $w)->paginate(15)->withQueryString()
-                ->through(fn (Event $e) => $this->eventRow($e)),
+            'events' => $this->eventsPage($request, $w),
             'filters' => [
                 'q' => (string) $request->query('q', ''),
                 'sort' => $this->sortKey($request),
@@ -111,6 +106,49 @@ class AnalyticsController extends Controller
                 : [],
             'exportUrl' => route('admin.analytics.export', $request->query()),
         ]);
+    }
+
+    /**
+     * The headline cards, for the period and filters picked.
+     *
+     *  - events / published: created in the period (published = of those,
+     *    now live), in the region;
+     *  - users: signed up in the period;
+     *  - tickets: issued for orders paid in the period (audience filters apply);
+     *  - revenue: those orders' totals less refunds;
+     *  - profit: what the platform kept — the fee on every order settled in
+     *    the period (refunded or not, as the Finance page counts it), plus
+     *    event boosts and premium bought in the period. Boosts follow the
+     *    region; premium is not tied to a region, a city or a source, so it is
+     *    only counted when none of those is picked.
+     */
+    private function kpis(array $w, string $region, \Closure $inRegion, \Closure $audience, int $impressions, bool $audienceFiltered): array
+    {
+        $range = [$w['from'], $w['to']];
+        $events = Event::whereBetween('created_at', $range)->when($region !== '', fn ($q) => $q->where('region', $region));
+        $paidOrders = $audience(Order::where('status', 'paid')->whereNotNull('paid_at')->whereBetween('paid_at', $range));
+
+        $fees = (float) $audience(Order::whereIn('status', ['paid', 'refunded'])->whereNotNull('paid_at')->whereBetween('paid_at', $range))->sum('fees');
+        $boosts = $audienceFiltered ? 0.0 : (float) DB::table('promotions')
+            ->where('promotions.status', 'paid')
+            ->whereBetween(DB::raw('coalesce(promotions.paid_at, promotions.created_at)'), $range)
+            ->when($region !== '', fn ($q) => $q->whereIn('promotions.event_id', DB::table('events')->where('region', $region)->select('id')))
+            ->sum('promotions.amount');
+        $premium = ($audienceFiltered || $region !== '') ? 0.0 : (float) DB::table('subscriptions')
+            ->where('status', 'paid')
+            ->whereBetween(DB::raw('coalesce(paid_at, created_at)'), $range)
+            ->sum('amount');
+
+        return [
+            'events' => (clone $events)->count(),
+            'published' => (clone $events)->where('status', 'published')->count(),
+            'users' => User::whereBetween('created_at', $range)->count(),
+            'tickets' => Ticket::whereIn('order_id', (clone $paidOrders)->select('id'))->whereIn('status', ['valid', 'checked_in'])->count(),
+            'revenue' => round((float) (clone $paidOrders)->sum(DB::raw('total - refunded_amount')), 2),
+            'impressions' => $impressions,
+            'profit' => round($fees + $boosts + $premium, 2),
+            'profit_breakdown' => ['fees' => round($fees, 2), 'boosts' => round($boosts, 2), 'premium' => round($premium, 2)],
+        ];
     }
 
     /** Sanitised region filter ('' = every region). */
@@ -246,13 +284,20 @@ class AnalyticsController extends Controller
     public function export(Request $request): StreamedResponse
     {
         $rows = $this->eventsQuery($request, AnalyticsWindow::fromRequest($request))->get();
+        $payouts = EventPayoutStatus::for($rows);
 
-        return response()->streamDownload(function () use ($rows) {
+        return response()->streamDownload(function () use ($rows, $payouts) {
             $out = fopen('php://output', 'w');
-            fputcsv($out, ['Event', 'Status', 'Date', 'Impressions', 'Clicks', 'CTR %', 'Tickets sold', 'Revenue (RM)', 'Abandoned checkouts']);
+            fputcsv($out, ['Event', 'Status', 'Date', 'Impressions', 'Clicks', 'CTR %', 'Tickets sold', 'Revenue (RM)', 'Platform profit (RM)', 'Organizer payout', 'Owed to organizer (RM)', 'Paid to organizer (RM)', 'Abandoned checkouts']);
             foreach ($rows as $e) {
-                $r = $this->eventRow($e);
-                fputcsv($out, [$r['title'], $r['status'], $r['when'] ?? '', $r['impressions'], $r['clicks'], $r['ctr'], $r['sold'], number_format($r['revenue'], 2, '.', ''), $r['abandoned']]);
+                $r = $this->eventRow($e, $payouts[$e->id] ?? null);
+                fputcsv($out, [
+                    $r['title'], $r['status'], $r['when'] ?? '', $r['impressions'], $r['clicks'], $r['ctr'], $r['sold'],
+                    number_format($r['revenue'], 2, '.', ''), number_format($r['profit'], 2, '.', ''),
+                    $r['payout']['label'] ?? '—',
+                    number_format($r['payout']['owed'] ?? 0, 2, '.', ''), number_format($r['payout']['paid'] ?? 0, 2, '.', ''),
+                    $r['abandoned'],
+                ]);
             }
             fclose($out);
         }, 'events-analytics-'.now()->format('Y-m-d').'.csv', ['Content-Type' => 'text/csv']);
@@ -273,6 +318,7 @@ class AnalyticsController extends Controller
 
         $column = match ($sort) {
             'revenue' => 'revenue',
+            'profit' => 'profit',
             'sold' => 'sold',
             'impressions' => 'impressions',
             'abandoned' => 'abandoned',
@@ -295,6 +341,7 @@ class AnalyticsController extends Controller
                 ->where(fn ($x) => $x->where('status', '!=', 'pending')->orWhere('created_at', '<', now()->subMinutes(CheckoutFunnel::HOLD_MINUTES)))
                 ->whereBetween('created_at', [$from, $to])])
             ->withSum(['orders as revenue' => fn ($o) => $o->where('status', 'paid')->whereBetween('paid_at', [$from, $to])], \DB::raw('total - refunded_amount'))
+            ->withSum(['orders as profit' => fn ($o) => $o->whereIn('status', ['paid', 'refunded'])->whereBetween('paid_at', [$from, $to])], 'fees')
             ->orderBy($column, $dir);
     }
 
@@ -314,7 +361,16 @@ class AnalyticsController extends Controller
         return ($c !== '' && EventCategory::whereKey($c)->exists()) ? $c : '';
     }
 
-    private function eventRow(Event $e): array
+    /** The events table: a page of rows, with each event's payout status. */
+    private function eventsPage(Request $request, array $w)
+    {
+        $page = $this->eventsQuery($request, $w)->paginate(15)->withQueryString();
+        $payouts = EventPayoutStatus::for($page->getCollection());
+
+        return $page->through(fn (Event $e) => $this->eventRow($e, $payouts[$e->id] ?? null));
+    }
+
+    private function eventRow(Event $e, ?array $payout = null): array
     {
         $impressions = (int) ($e->impressions ?? 0);
         $clicks = (int) ($e->clicks ?? 0);
@@ -329,13 +385,17 @@ class AnalyticsController extends Controller
             'ctr' => $impressions > 0 ? round($clicks / $impressions * 100, 1) : 0.0,
             'sold' => (int) ($e->sold ?? 0),
             'revenue' => round((float) ($e->revenue ?? 0), 2),
+            // What the platform kept from this event's sales in the period.
+            'profit' => round((float) ($e->profit ?? 0), 2),
             'abandoned' => (int) ($e->abandoned ?? 0),
+            // Has the organizer been paid what this event earned them?
+            'payout' => $payout ? [...$payout, 'label' => EventPayoutStatus::label($payout['status'])] : null,
         ];
     }
 
     private function sortKey(Request $request): string
     {
-        return in_array($request->query('sort'), ['revenue', 'sold', 'impressions', 'abandoned', 'title', 'created_at'], true)
+        return in_array($request->query('sort'), ['revenue', 'profit', 'sold', 'impressions', 'abandoned', 'title', 'created_at'], true)
             ? $request->query('sort') : 'created_at';
     }
 

@@ -17,19 +17,54 @@ class PayoutController extends Controller
 {
     public function __construct(private readonly PayoutService $payouts) {}
 
-    /** Superadmin — all payout requests across organizers (pending first). */
+    /**
+     * Superadmin — payouts across organizers, filtered:
+     *  - awaiting: requested (or sent through CHIP) and not paid yet;
+     *  - paid: done;
+     *  - owed: organizers with money available who have NOT asked for it —
+     *    nothing to "mark paid" yet, but still unpaid;
+     *  - all.
+     */
     public function index(Request $request, ChipSendGateway $send)
     {
+        $tab = in_array($request->query('status'), ['awaiting', 'paid', 'owed', 'all'], true) ? $request->query('status') : 'all';
+        $q = trim((string) $request->query('q', ''));
+        $statuses = match ($tab) {
+            'awaiting' => ['pending', 'processing'],
+            'paid' => ['paid'],
+            default => null,
+        };
+
+        $base = Payout::query()
+            ->when($q !== '', fn ($w) => $w->where(fn ($x) => $x->where('reference', 'like', "%{$q}%")
+                ->orWhereHas('user', fn ($u) => $u->where('name', 'like', "%{$q}%")->orWhere('email', 'like', "%{$q}%"))));
+
         return inertia('admin/payouts/index', [
+            'tab' => $tab,
+            'filters' => ['q' => $q],
+            'counts' => [
+                'awaiting' => (clone $base)->whereIn('status', ['pending', 'processing'])->count(),
+                'paid' => (clone $base)->where('status', 'paid')->count(),
+                'all' => (clone $base)->count(),
+            ],
+            'totals' => [
+                'awaiting' => round((float) (clone $base)->whereIn('status', ['pending', 'processing'])->sum('amount'), 2),
+                'paid' => round((float) (clone $base)->where('status', 'paid')->sum('amount'), 2),
+            ],
+            // Organizers owed money who haven't requested it (only built for that tab).
+            'owed' => $tab === 'owed' ? $this->owedNotRequested($q) : [],
             'sendEnabled' => $send->configured(),
             // Opened from an organizer's money statement: start the "Record a
             // payout" form on them.
             'prefill' => $request->filled('organizer') ? $this->organizerOption(User::find((int) $request->query('organizer'))) : null,
-            'payouts' => Payout::with(['user:id,name,email,payout_bank_code,payout_bank_account_number,payout_bank_account_name', 'creator:id,name'])
+            'payouts' => (clone $base)->with(['user:id,name,email,payout_bank_code,payout_bank_account_number,payout_bank_account_name', 'creator:id,name'])
+                ->when($statuses, fn ($w) => $w->whereIn('status', $statuses))
+                ->when($tab === 'owed', fn ($w) => $w->whereRaw('1 = 0'))
                 ->orderByRaw("case status when 'pending' then 0 when 'processing' then 1 else 2 end")
                 ->latest()
-                ->get()
-                ->map(fn (Payout $p) => [
+                ->paginate(25)
+                ->withQueryString()
+                ->through(fn (Payout $p) => [
                     'reference' => $p->reference,
                     'organizer' => $p->user?->name,
                     'email' => $p->user?->email,
@@ -51,6 +86,28 @@ class PayoutController extends Controller
                     'created_by' => $p->creator?->name,
                 ]),
         ]);
+    }
+
+    /**
+     * Organizers with money available to withdraw and no payout in progress:
+     * owed, but nothing to act on in the list until someone pays them.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function owedNotRequested(string $q): array
+    {
+        return User::query()
+            ->whereHas('events.orders', fn ($o) => $o->where('status', 'paid'))
+            ->whereDoesntHave('payouts', fn ($p) => $p->whereIn('status', ['pending', 'processing']))
+            ->when($q !== '', fn ($w) => $w->where(fn ($x) => $x->where('name', 'like', "%{$q}%")->orWhere('email', 'like', "%{$q}%")))
+            ->with('organizerProfile:id,user_id,business_name')
+            ->limit(200)
+            ->get()
+            ->map(fn (User $u) => $this->organizerOption($u))
+            ->filter(fn ($o) => $o && ($o['available'] > 0 || $o['clearing'] > 0))
+            ->sortByDesc('available')
+            ->values()
+            ->all();
     }
 
     /** Organizers matching a search, with what can be paid to them — for "Record a payout". */

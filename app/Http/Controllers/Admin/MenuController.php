@@ -9,9 +9,18 @@ use Illuminate\Http\Request;
 
 class MenuController extends Controller
 {
-    public function index()
+    /** ?location=header (main bar) | topbar (the strip above it). */
+    private function location(Request $request): string
     {
-        $items = MenuItem::where('location', 'header')
+        $l = (string) ($request->input('location') ?? $request->query('location') ?? 'header');
+
+        return in_array($l, MenuItem::LOCATIONS, true) ? $l : 'header';
+    }
+
+    public function index(Request $request)
+    {
+        $location = $this->location($request);
+        $items = MenuItem::where('location', $location)
             ->orderBy('sort')->orderBy('id')
             ->get(['id', 'label', 'url', 'new_tab', 'sort']);
 
@@ -28,12 +37,16 @@ class MenuController extends Controller
             ['label' => 'Home', 'url' => '/'],
             ['label' => 'Events', 'url' => '/events'],
             ['label' => 'Blog', 'url' => '/blog'],
+            ['label' => 'Become an organizer', 'url' => '/get-started'],
+            ['label' => 'Help centre', 'url' => '/help'],
+            ['label' => 'Contact us', 'url' => '/contact'],
         ];
 
         return inertia('admin/cms/menu/index', [
             'items' => $items,
             'pages' => $pages,
             'builtins' => $builtins,
+            'location' => $location,
         ]);
     }
 
@@ -45,12 +58,14 @@ class MenuController extends Controller
             'new_tab' => ['boolean'],
         ]);
 
+        $location = $this->location($request);
+
         MenuItem::create([
-            'location' => 'header',
+            'location' => $location,
             'label' => $data['label'],
             'url' => $data['url'],
             'new_tab' => $data['new_tab'] ?? false,
-            'sort' => (int) MenuItem::where('location', 'header')->max('sort') + 1,
+            'sort' => (int) MenuItem::where('location', $location)->max('sort') + 1,
         ]);
 
         return back()->with('success', 'Menu item added.');
@@ -87,6 +102,8 @@ class MenuController extends Controller
         foreach ($data['ids'] as $i => $id) {
             MenuItem::where('id', $id)->update(['sort' => $i]);
         }
+        // A mass update fires no model events, so the cache is cleared here.
+        MenuItem::forgetCache();
 
         return back()->with('success', 'Menu order saved.');
     }

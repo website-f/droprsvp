@@ -5,11 +5,19 @@ namespace App\Http\Controllers\Host;
 use App\Http\Controllers\Controller;
 use App\Models\EmailConsent;
 use App\Models\Event;
+use App\Models\Order;
+use App\Support\AttendeeDirectory;
+use App\Support\Cities;
+use App\Support\Csv;
+use App\Support\CustomFields;
 use App\Support\Dates;
+use App\Support\Edm\Consent;
 use Carbon\Carbon;
 use Illuminate\Database\Query\Builder as QueryBuilder;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
@@ -82,7 +90,7 @@ class CustomerController extends Controller
         return response()->streamDownload(function () use ($ids, $event, $q, $titles, $organizerIds) {
             $out = fopen('php://output', 'w');
             fwrite($out, "\xEF\xBB\xBF"); // Excel reads UTF-8 names correctly with a BOM
-            fputcsv($out, ['Name', 'Email', 'Phone', 'City', 'Orders', 'Tickets', 'Total spent (RM)', 'Events', 'First purchase', 'Last purchase', 'Gets your emails']);
+            fputcsv($out, ['Name', 'Email', 'Phone', 'City', 'Gender', 'Age', 'Orders', 'Tickets', 'Total spent (RM)', 'Events', 'First purchase', 'Last purchase', 'Gets your emails']);
 
             // A page at a time, so thousands of customers never sit in memory at once.
             DB::query()->fromSub($this->grouped($ids, $event?->id, $q), 'c')
@@ -95,17 +103,122 @@ class CustomerController extends Controller
 
                     foreach ($chunk as $r) {
                         $row = $this->row($r, $titles, $subscribed);
-                        fputcsv($out, [
+                        fputcsv($out, Csv::row([
                             $row['name'], $row['email'], $row['phone'], $row['city'],
+                            AttendeeDirectory::genderLabel($r->gender), $this->age($r->birth_year, $r->age_band),
                             $row['orders'], $row['tickets'], number_format($row['spent'], 2, '.', ''),
                             implode('; ', $row['events']), $row['first_at'], $row['last_at'],
                             $row['subscribed'] ? 'Yes' : 'No',
-                        ]);
+                        ]));
                     }
                 });
 
             fclose($out);
         }, $name, ['Content-Type' => 'text/csv; charset=UTF-8']);
+    }
+
+    /**
+     * Everything one customer told this organizer, loaded when the organizer
+     * opens them from the list: their profile from checkout, whether they
+     * agreed to hear from this organizer, and every order with each ticket's
+     * attendee and booking-question answers.
+     *
+     * Keyed by the email the list groups on. Only this organizer's (and their
+     * team's) events are searched, so another organizer's buyer is a 404 —
+     * the same answer as an address that never bought anything.
+     */
+    public function show(Request $request): JsonResponse
+    {
+        $email = Str::lower(trim(mb_substr((string) $request->query('email', ''), 0, 255)));
+        abort_if($email === '', 404);
+
+        $ownerIds = $request->user()->manageableOwnerIds();
+        $events = Event::whereIn('user_id', $ownerIds)->get(['id', 'slug', 'title', 'timezone', 'custom_fields'])->keyBy('id');
+
+        $orders = Order::whereIn('event_id', $events->keys()->all() ?: [0])
+            ->whereIn('status', ['paid', 'refunded'])
+            ->whereRaw('LOWER(buyer_email) = ?', [$email])
+            ->with([
+                'items:id,order_id,name,quantity',
+                'tickets' => fn ($q) => $q->select(['id', 'order_id', 'ticket_type_id', 'attendee_name', 'attendee_email', 'status', 'custom_answers'])->orderBy('id'),
+                'tickets.ticketType:id,name',
+                'discountCode:id,code',
+            ])
+            ->latest('paid_at')->latest('id')
+            ->get();
+
+        abort_if($orders->isEmpty(), 404);
+
+        // The newest answer wins: someone who moved city or corrected their
+        // birth year on a later booking is shown as they are now.
+        $latest = fn (string $column) => $orders->first(fn (Order $o) => filled($o->{$column}))?->{$column};
+        $birthYear = $latest('buyer_birth_year') ? (int) $latest('buyer_birth_year') : null;
+        $city = $latest('buyer_city');
+
+        $consent = EmailConsent::whereIn('organizer_id', $ownerIds)
+            ->whereIn('scope', array_map(fn ($id) => Consent::scope($id), $ownerIds))
+            ->where('email', $email)
+            ->orderByRaw("status = 'subscribed' desc")
+            ->first();
+
+        $fields = [];
+
+        return response()->json([
+            'customer' => [
+                'name' => $latest('buyer_name') ?: '—',
+                'email' => $email,
+                'phone' => $latest('buyer_phone'),
+                'city' => $city,
+                'state' => Cities::stateForCity($city),
+                'gender' => AttendeeDirectory::genderLabel($latest('buyer_gender')),
+                'birth_year' => $birthYear,
+                'age' => $birthYear ? (int) now()->format('Y') - $birthYear : null,
+                'age_band' => $latest('buyer_age_band'),
+                'source' => AttendeeDirectory::sourceLabel($latest('buyer_source')),
+                'consent' => $consent ? [
+                    'subscribed' => $consent->status === 'subscribed',
+                    'since' => Dates::display($consent->status === 'subscribed' ? $consent->consented_at : $consent->unsubscribed_at, 'j M Y'),
+                ] : null,
+            ],
+            'orders' => $orders->map(function (Order $o) use ($events, &$fields) {
+                $event = $events->get($o->event_id);
+                $fields[$o->event_id] ??= CustomFields::forEvent($event);
+
+                return [
+                    'reference' => $o->reference,
+                    'event' => $event->title,
+                    'event_slug' => $event->slug,
+                    'date' => $o->paid_at?->setTimezone($event->timezone ?: config('app.timezone'))->format('j M Y, g:i A'),
+                    'status' => $o->status,
+                    'tickets' => $o->tickets->count() ?: (int) $o->items->sum('quantity'),
+                    'items' => $o->items->map(fn ($i) => ['name' => $i->name, 'quantity' => (int) $i->quantity])->values(),
+                    'total' => (float) $o->total,
+                    'discount' => (float) $o->discount,
+                    'code' => $o->discountCode?->code,
+                    'refunded' => (float) $o->refunded_amount,
+                    'currency' => $o->currency ?: 'MYR',
+                    'notes' => $o->notes,
+                    'attendees' => $o->tickets->map(function ($t) use ($o, $event, $fields) {
+                        $answers = CustomFields::readable($event, $t->custom_answers, $fields[$o->event_id]);
+
+                        return [
+                            'name' => $t->attendee_name ?: ($o->buyer_name ?: 'Guest'),
+                            'email' => $t->attendee_email,
+                            'type' => $t->ticketType?->name,
+                            'status' => $t->status,
+                            // Every question the event asks, answered or not — as on the attendee profile.
+                            'answers' => array_map(fn (array $f) => ['label' => $f['label'], 'answer' => $answers[$f['label']] ?? null], $fields[$o->event_id]),
+                        ];
+                    })->values(),
+                ];
+            })->values(),
+        ]);
+    }
+
+    /** "27" from a birth year, else the age band they picked, for the export. */
+    private function age(mixed $birthYear, ?string $band): ?string
+    {
+        return $birthYear ? (string) ((int) now()->format('Y') - (int) $birthYear) : $band;
     }
 
     /** One row per buyer email over the organizer's paid orders. */
@@ -129,6 +242,9 @@ class CustomerController extends Controller
             ->selectRaw('MAX(buyer_name) as name')
             ->selectRaw('MAX(buyer_phone) as phone')
             ->selectRaw('MAX(buyer_city) as city')
+            ->selectRaw('MAX(buyer_gender) as gender')
+            ->selectRaw('MAX(buyer_birth_year) as birth_year')
+            ->selectRaw('MAX(buyer_age_band) as age_band')
             ->selectRaw('COUNT(*) as orders')
             ->selectRaw('SUM(COALESCE(oi.qty, 0)) as tickets')
             ->selectRaw('SUM(total - refunded_amount) as spent')

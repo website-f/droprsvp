@@ -7,6 +7,7 @@ use App\Mail\RegistrationCodeMail;
 use App\Mail\WelcomeMail;
 use App\Models\RegistrationCode;
 use App\Models\User;
+use App\Services\GoogleAnalytics;
 use App\Support\Mailer;
 use App\Support\PlatformAlert;
 use Illuminate\Http\Request;
@@ -134,6 +135,9 @@ class OrganizerSignupController extends Controller
             url: '/admin/users/'.$user->id,
             details: ['Name' => $user->name, 'Email' => $user->email],
         );
+
+        // The finish line of the sign-up funnel, for Google Analytics.
+        app(GoogleAnalytics::class)->signUp($request, 'email', 'organizer');
 
         Auth::login($user, remember: true);
         $request->session()->regenerate();
