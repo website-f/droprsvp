@@ -76,6 +76,7 @@ use App\Http\Controllers\Public\PageController as PublicPageController;
 use App\Http\Controllers\Public\SearchController;
 use App\Http\Controllers\Public\WaitlistController;
 use App\Http\Controllers\ReceiptController;
+use App\Http\Controllers\RegionController;
 use App\Http\Controllers\SitemapController;
 use App\Http\Controllers\TicketController;
 use App\Http\Controllers\WebhookController;
@@ -233,6 +234,9 @@ Route::middleware('auth')->group(function () {
     // purpose: the request is authenticated as the impersonated user, who has
     // no admin access, so an admin-gated route would strand them.
     Route::post('stop-impersonating', [ImpersonationController::class, 'stop'])->name('impersonate.stop');
+
+    // Pick a region from the dashboard / panels (pages with no region in the URL).
+    Route::post('region', [RegionController::class, 'remember'])->name('region.remember');
 
     // In-app notifications (bell inbox) — available to any signed-in user.
     Route::get('notifications', [NotificationController::class, 'index'])->name('notifications.index');

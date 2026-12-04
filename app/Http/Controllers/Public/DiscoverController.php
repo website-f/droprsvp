@@ -98,6 +98,9 @@ class DiscoverController extends Controller
             ->title($title)
             ->description($description)
             ->canonical($canonical)
+            // "All events" and each category exist in every region (hreflang);
+            // a city page belongs to one country.
+            ->when(! $cityName && $q === '', fn ($m) => $m->regionAlternates(...array_filter([Cities::ANY, $categoryModel?->slug])))
             ->type('website')
             ->schema([
                 '@type' => 'CollectionPage',

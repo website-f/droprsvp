@@ -45,7 +45,12 @@ export function regionHref(code: string): string {
  * The region picker in the public header: a flag button that opens a
  * searchable list of the regions the site runs in. Hidden when only one is on.
  */
-export function RegionSwitcher({ className, label = false, compact = false }: { className?: string; label?: boolean; compact?: boolean }) {
+/**
+ * `stay`: for pages with no region in their address (the dashboard and
+ * panels) — the pick is remembered and the page stays, instead of going to
+ * that region's public home.
+ */
+export function RegionSwitcher({ className, label = false, compact = false, stay = false }: { className?: string; label?: boolean; compact?: boolean; stay?: boolean }) {
     const { region, regions = [] } = usePage().props as { region?: RegionOption; regions?: RegionOption[] };
     const [open, setOpen] = useState(false);
     const [q, setQ] = useState('');
@@ -65,7 +70,11 @@ export function RegionSwitcher({ className, label = false, compact = false }: { 
         remember();
 
         if (code !== region.code) {
-            router.visit(regionHref(code));
+            if (stay) {
+                router.post('/region', { code }, { preserveScroll: true });
+            } else {
+                router.visit(regionHref(code));
+            }
         }
     };
 

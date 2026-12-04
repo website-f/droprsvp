@@ -14,6 +14,20 @@ class SiteContent
     /** Landing sections (each admin-toggleable) merged over defaults. */
     public static function landing(): array
     {
+        // Read once per request (the home page asks more than once). On the
+        // container, not a static, so a long-lived worker never keeps an old copy.
+        if (app()->bound('site.landing.memo')) {
+            return app('site.landing.memo');
+        }
+
+        $landing = self::buildLanding();
+        app()->instance('site.landing.memo', $landing);
+
+        return $landing;
+    }
+
+    private static function buildLanding(): array
+    {
         $defaults = self::defaultLanding();
         $premadeSeo = $defaults['seo_text'];   // capture before the merge loop mutates it
         $saved = Setting::getArray('landing_sections', []);
@@ -324,6 +338,14 @@ class SiteContent
                 'heading' => 'Popular near you',
                 // City names must match the canonical Cities list so their slugs resolve.
                 'cities' => ['Kuala Lumpur', 'Petaling Jaya', 'Shah Alam', 'George Town', 'Johor Bahru', 'Ipoh'],
+            ],
+            // "Happening soon": the next events, in a grid the admin sizes.
+            'featured_events' => [
+                'enabled' => true,
+                'heading' => 'Happening soon',
+                'subheading' => 'Hand-picked events worth showing up for.',
+                'columns' => 3,   // per row on a wide screen: 2–6
+                'rows' => 1,      // 1–4; events shown = columns × rows
             ],
             'featured_organizers' => [
                 'enabled' => true,

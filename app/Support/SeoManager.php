@@ -4,6 +4,7 @@ namespace App\Support;
 
 use App\Models\SeoMeta;
 use Illuminate\Support\Str;
+use Illuminate\Support\Traits\Conditionable;
 
 /**
  * Server-side SEO for a page. Populated in controllers, rendered by Laravel
@@ -16,6 +17,8 @@ use Illuminate\Support\Str;
  */
 class SeoManager
 {
+    use Conditionable;
+
     protected ?string $title = null;
 
     protected bool $appendSiteName = true;
@@ -101,6 +104,35 @@ class SeoManager
     {
         $this->index = $index;
         $this->follow = $follow;
+
+        return $this;
+    }
+
+    /** @var array<string, string> hreflang => absolute URL */
+    protected array $alternates = [];
+
+    /**
+     * The same page in every region search engines may list, as hreflang
+     * links (plus x-default, the default region's). For pages that exist in
+     * every region — the home, events, blog and help indexes — so Google
+     * shows Singapore's to Singapore and does not treat them as duplicates.
+     *
+     * @param  string  ...$segments  the path after the region, e.g. 'blog'
+     */
+    public function regionAlternates(string ...$segments): static
+    {
+        $codes = Regions::indexableCodes();
+
+        if (count($codes) < 2) {
+            return $this;
+        }
+
+        $this->alternates = [];
+        foreach ($codes as $code) {
+            // hreflang wants language-REGION: en-SG.
+            $this->alternates['en-'.strtoupper(substr($code, 3))] = Url::slash(Url::in($code, ...$segments));
+        }
+        $this->alternates['x-default'] = Url::slash(Url::global(...$segments));
 
         return $this;
     }
@@ -287,6 +319,13 @@ class SeoManager
             $this->follow = false;
         }
 
+        // A region hidden from search engines (Settings → Regions) until it
+        // has content: its pages stay open to visitors but out of Google, so
+        // thin, empty regional pages don't count against the site.
+        if (Regions::hasCurrent() && ! (Regions::current()['indexed'] ?? true)) {
+            $this->index = false;
+        }
+
         $site = config('seo.site_name', 'DropRSVP');
 
         $canonical = $this->trailingSlash($this->canonical ?: url()->current());
@@ -303,6 +342,14 @@ class SeoManager
         }
         $lines[] = '<link rel="canonical" href="'.e($canonical).'">';
         $lines[] = $this->tag('name', 'robots', $this->robotsContent());
+
+        // hreflang: this page in each region (regionAlternates()), only on an
+        // indexable page.
+        if ($this->index) {
+            foreach ($this->alternates as $lang => $href) {
+                $lines[] = '<link rel="alternate" hreflang="'.e($lang).'" href="'.e($href).'">';
+            }
+        }
 
         // ---- Open Graph ----
         $lines[] = $this->tag('property', 'og:type', $this->ogType);

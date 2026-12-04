@@ -190,7 +190,9 @@ class Event extends Model
      */
     public function scopeInRegion(Builder $q, ?string $region = null): Builder
     {
-        return $q->where('region', $region ?? Regions::current()['code']);
+        // An online event can be joined from anywhere, so it is listed in
+        // every region, not only the one its organizer picked.
+        return $q->where(fn ($w) => $w->where('region', $region ?? Regions::current()['code'])->orWhere('is_online', true));
     }
 
     /** Public, published, currently-visible events. */

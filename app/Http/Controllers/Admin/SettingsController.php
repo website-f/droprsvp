@@ -47,6 +47,8 @@ class SettingsController extends Controller
             'regions' => [
                 'enabled' => array_column(Regions::enabled(), 'country'),
                 'default' => Regions::default()['country'],
+                // Hidden from Google until they have content (still reachable).
+                'noindex' => array_values(array_column(array_filter(Regions::enabled(), fn ($r) => ! ($r['indexed'] ?? true)), 'country')),
             ],
             'regionCatalog' => collect(RegionCatalog::COUNTRIES)->map(fn ($c, $code) => [
                 'country' => $code, 'name' => $c[0], 'currency' => $c[1], 'timezone' => $c[2], 'area' => $c[3], 'flag' => Regions::flag($code),
@@ -76,15 +78,20 @@ class SettingsController extends Controller
             'enabled' => ['required', 'array', 'min:1', 'max:300'],
             'enabled.*' => ['string', 'size:2', Rule::in(array_keys(RegionCatalog::COUNTRIES))],
             'default' => ['required', 'string', 'size:2', Rule::in((array) $request->input('enabled', []))],
+            'noindex' => ['array'],
+            'noindex.*' => ['string', 'size:2'],
         ], [
             'enabled.required' => 'Keep at least one region on.',
             'enabled.min' => 'Keep at least one region on.',
             'default.in' => 'The default region has to be one that is on.',
         ]);
 
+        $enabled = array_values(array_unique(array_map('strtoupper', $data['enabled'])));
         Setting::putArray('regions', [
-            'enabled' => array_values(array_unique(array_map('strtoupper', $data['enabled']))),
+            'enabled' => $enabled,
             'default' => strtoupper($data['default']),
+            // Only regions that are on, and never the default.
+            'noindex' => array_values(array_diff(array_intersect(array_map('strtoupper', $data['noindex'] ?? []), $enabled), [strtoupper($data['default'])])),
         ]);
         Regions::forget();
 

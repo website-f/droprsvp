@@ -17,6 +17,7 @@ interface Sections {
     event_time: { enabled: boolean; heading: string; items: { label: string; value: string }[] };
     nearby_cities: { enabled: boolean; heading: string; cities: string[] };
     featured_organizers: { enabled: boolean; heading: string; subheading: string };
+    featured_events: { enabled: boolean; heading: string; subheading: string; columns: number; rows: number };
     contact: { enabled: boolean; heading: string; subheading: string };
     showcase: { enabled: boolean };
     seo_text: { enabled: boolean; heading: string; body: string };
@@ -255,6 +256,39 @@ patchHero({ style: 'banners', banners: [emptyBanner()] });
                             />
                             <p className="text-xs text-muted-foreground">Each links to its city page (e.g. /en-my/kuala-lumpur).</p>
                         </div>
+                    </Card>
+
+                    {/* Happening soon: the events grid */}
+                    <Card>
+                        <div className="flex items-center justify-between">
+                            <h2 className="font-semibold">Happening soon (events)</h2>
+                            <Toggle on={data.featured_events.enabled} onChange={(v) => patch('featured_events', { enabled: v })} label={data.featured_events.enabled ? 'Shown' : 'Hidden'} />
+                        </div>
+                        <div className="grid gap-1.5"><Label>Heading</Label><input className={field} value={data.featured_events.heading} onChange={(e) => patch('featured_events', { heading: e.target.value })} /></div>
+                        <div className="grid gap-1.5"><Label>Subheading</Label><input className={field} value={data.featured_events.subheading} onChange={(e) => patch('featured_events', { subheading: e.target.value })} /></div>
+                        <div className="grid grid-cols-2 gap-3">
+                            <div className="grid gap-1.5">
+                                <Label>Columns</Label>
+                                <div className="flex flex-wrap gap-1.5">
+                                    {[2, 3, 4, 5, 6].map((n) => (
+                                        <button key={n} type="button" onClick={() => patch('featured_events', { columns: n })}
+                                            className={`h-9 w-9 rounded-lg border text-sm font-medium transition-colors ${Number(data.featured_events.columns) === n ? 'border-foreground bg-foreground text-background' : 'border-border hover:border-foreground/40'}`}>{n}</button>
+                                    ))}
+                                </div>
+                            </div>
+                            <div className="grid gap-1.5">
+                                <Label>Rows</Label>
+                                <div className="flex flex-wrap gap-1.5">
+                                    {[1, 2, 3, 4].map((n) => (
+                                        <button key={n} type="button" onClick={() => patch('featured_events', { rows: n })}
+                                            className={`h-9 w-9 rounded-lg border text-sm font-medium transition-colors ${Number(data.featured_events.rows) === n ? 'border-foreground bg-foreground text-background' : 'border-border hover:border-foreground/40'}`}>{n}</button>
+                                    ))}
+                                </div>
+                            </div>
+                        </div>
+                        <p className="text-xs text-muted-foreground">
+                            Shows the next {Number(data.featured_events.columns) * Number(data.featured_events.rows)} upcoming events, {data.featured_events.columns} per row on a computer (2 on a tablet, 1 on a phone).
+                        </p>
                     </Card>
 
                     {/* Featured organizers */}

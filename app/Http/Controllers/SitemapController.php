@@ -71,13 +71,18 @@ class SitemapController extends Controller
         $urls = $this->urlsFor($section);
 
         $xml = '<?xml version="1.0" encoding="UTF-8"?>'."\n";
-        $xml .= '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">'."\n";
+        $xml .= '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1" xmlns:xhtml="http://www.w3.org/1999/xhtml">'."\n";
 
         foreach ($urls as $u) {
             $xml .= '  <url><loc>'.htmlspecialchars(Url::slash($u['loc']), ENT_XML1).'</loc>';
 
             if (! empty($u['lastmod'])) {
                 $xml .= '<lastmod>'.$u['lastmod'].'</lastmod>';
+            }
+            // The same page in the other regions (hreflang), as Google reads
+            // them from a sitemap.
+            foreach ($u['alternates'] ?? [] as $lang => $href) {
+                $xml .= '<xhtml:link rel="alternate" hreflang="'.htmlspecialchars($lang, ENT_XML1).'" href="'.htmlspecialchars($href, ENT_XML1).'"/>';
             }
             if (! empty($u['image'])) {
                 $xml .= '<image:image><image:loc>'.htmlspecialchars($u['image'], ENT_XML1).'</image:loc></image:image>';
@@ -116,12 +121,18 @@ class SitemapController extends Controller
     private function pages(): array
     {
         $urls = [];
-        foreach (Regions::codes() as $region) {
-            $urls[] = $this->url(Url::in($region));
-            $urls[] = $this->url(Url::in($region, Cities::ANY));
-            $urls[] = $this->url(Url::in($region, 'blog'));
-            $urls[] = $this->url(Url::in($region, 'help'));
+        // Each region's home and "all events" page, each pointing at its
+        // siblings in the other regions. Blog and help indexes have one
+        // canonical address (the default region's), so they are listed once.
+        $regions = Regions::indexableCodes();
+        foreach ([[], [Cities::ANY]] as $segments) {
+            $alternates = $this->alternates($regions, $segments);
+            foreach ($regions as $region) {
+                $urls[] = $this->url(Url::in($region, ...$segments)) + ['alternates' => $alternates];
+            }
         }
+        $urls[] = $this->url(Url::global('blog'));
+        $urls[] = $this->url(Url::global('help'));
         $urls[] = $this->url(Url::global('contact'));
 
         $pages = CmsPage::published()->main()->with(['versions' => fn ($q) => $q->published()])->get(['id', 'slug', 'regions', 'updated_at']);
@@ -142,7 +153,7 @@ class SitemapController extends Controller
     private function regional(Model $main, string $slug, callable $path): array
     {
         $urls = [];
-        $enabled = Regions::codes();
+        $enabled = Regions::indexableCodes();
         $covered = [];
 
         foreach ($main->versions as $version) {
@@ -165,7 +176,11 @@ class SitemapController extends Controller
 
     private function events(): array
     {
+        $regions = Regions::indexableCodes();
+
         return Event::published()
+            // Not events of a region hidden from search engines.
+            ->where(fn ($q) => $q->whereIn('region', $regions)->orWhereNull('region'))
             ->orderByDesc('updated_at')
             ->get(['slug', 'region', 'cover_image', 'banner_image', 'updated_at'])
             // Each at its own region's address.
@@ -195,7 +210,7 @@ class SitemapController extends Controller
     {
         // A post for every region once, at the global address; a post for
         // some countries at each of theirs.
-        $enabled = Regions::codes();
+        $enabled = Regions::indexableCodes();
 
         return CmsPost::published()
             ->orderByDesc('updated_at')
@@ -210,7 +225,7 @@ class SitemapController extends Controller
     {
         // Each category in the regions that have published events in it.
         $categories = EventCategory::orderBy('name')->get(['id', 'slug', 'updated_at'])->keyBy('id');
-        $enabled = Regions::codes();
+        $enabled = Regions::indexableCodes();
 
         return Event::published()->whereNotNull('category_id')->select(['region', 'category_id'])->distinct()->get()
             ->filter(fn ($e) => isset($categories[$e->category_id]) && in_array($e->region ?: Url::LOCALE, $enabled, true))
@@ -241,6 +256,29 @@ class SitemapController extends Controller
         }
 
         return $urls;
+    }
+
+    /**
+     * hreflang => URL of one page in each region (plus x-default), or none
+     * when only one region is listed.
+     *
+     * @param  list<string>  $regions
+     * @param  list<string>  $segments
+     * @return array<string, string>
+     */
+    private function alternates(array $regions, array $segments): array
+    {
+        if (count($regions) < 2) {
+            return [];
+        }
+
+        $out = [];
+        foreach ($regions as $region) {
+            $out['en-'.strtoupper(substr($region, 3))] = Url::slash(Url::in($region, ...$segments));
+        }
+        $out['x-default'] = Url::slash(Url::global(...$segments));
+
+        return $out;
     }
 
     /** @return array{loc:string,lastmod:?string,image:?string} */

@@ -58,11 +58,21 @@ interface LandingSections {
     event_time: { enabled: boolean; heading: string; items: { label: string; value: string }[] };
     nearby_cities: { enabled: boolean; heading: string; cities: Array<{ name: string; slug: string | null; events: number; lat: number | null; lng: number | null }> };
     featured_organizers: { enabled: boolean; heading: string; subheading: string };
+    featured_events?: { enabled: boolean; heading: string; subheading: string; columns: number; rows: number };
     blog?: { enabled: boolean; heading: string; subheading: string; cta_label: string };
     contact: { enabled: boolean; heading: string; subheading: string };
     showcase?: { enabled: boolean };
     seo_text?: { enabled: boolean; heading: string; body: string };
 }
+
+/** Full class names, so Tailwind keeps them in the build. */
+const FEATURED_COLS: Record<number, string> = {
+    2: 'lg:grid-cols-2',
+    3: 'lg:grid-cols-3',
+    4: 'lg:grid-cols-4',
+    5: 'md:grid-cols-3 lg:grid-cols-5',
+    6: 'md:grid-cols-3 lg:grid-cols-6',
+};
 
 const initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]?.toUpperCase()).join('') || '?';
 const AVATAR_TINTS = ['#6c63ff', '#2ec4b6', '#f5a524', '#3b82f6', '#ff6584', '#a855f7'];
@@ -383,15 +393,18 @@ export default function Welcome() {
                         <div className="mx-auto w-full max-w-6xl px-6 py-16 sm:py-20">
                             <Reveal className="mb-8 flex items-end justify-between gap-4">
                                 <div>
-                                    <h2 className="text-2xl font-bold tracking-tight sm:text-3xl">Happening soon</h2>
-                                    <p className="mt-1.5 text-sm text-muted-foreground">Hand-picked events worth showing up for.</p>
+                                    <h2 className="text-2xl font-bold tracking-tight sm:text-3xl">{sections?.featured_events?.heading || 'Happening soon'}</h2>
+                                    {(sections?.featured_events?.subheading ?? 'Hand-picked events worth showing up for.') && (
+                                        <p className="mt-1.5 text-sm text-muted-foreground">{sections?.featured_events?.subheading ?? 'Hand-picked events worth showing up for.'}</p>
+                                    )}
                                 </div>
                                 <Button asChild variant="outline" className="hidden shrink-0 sm:inline-flex">
                                     <Link href={`/${region()}/all/`}>See all</Link>
                                 </Button>
                             </Reveal>
 
-                            <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
+                            {/* Columns set by the admin (Landing → Happening soon). */}
+                            <div className={`grid grid-cols-1 gap-6 sm:grid-cols-2 ${FEATURED_COLS[sections?.featured_events?.columns ?? 3] ?? 'lg:grid-cols-3'}`}>
                                 {featured.map((e, i) => (
                                     <Reveal key={e.slug} delay={i * 80}><EventCard e={e} /></Reveal>
                                 ))}

@@ -65,7 +65,10 @@ final class Regions
             $countries = array_values(array_unique([$default, ...$countries]));
         }
 
-        $rows = array_map(fn (string $c) => self::describe($c, $c === $default), $countries);
+        // Regions kept out of search engines (Settings → Regions) until they
+        // have content of their own. The default region is always indexed.
+        $hidden = array_map('strtoupper', (array) ($saved['noindex'] ?? []));
+        $rows = array_map(fn (string $c) => self::describe($c, $c === $default) + ['indexed' => $c === $default || ! in_array($c, $hidden, true)], $countries);
         usort($rows, fn ($a, $b) => [$b['default'], $a['name']] <=> [$a['default'], $b['name']]);
 
         return $rows;
@@ -144,6 +147,23 @@ final class Regions
     public static function codes(): array
     {
         return array_column(self::enabled(), 'code');
+    }
+
+    /**
+     * The regions search engines may list: on, and not hidden from search.
+     * What the sitemap and the hreflang links cover.
+     *
+     * @return list<string>
+     */
+    public static function indexableCodes(): array
+    {
+        return array_column(array_filter(self::enabled(), fn (array $r) => $r['indexed'] ?? true), 'code');
+    }
+
+    /** Is this region's content allowed into search engines? */
+    public static function isIndexable(?string $code): bool
+    {
+        return in_array((string) $code, self::indexableCodes(), true);
     }
 
     /**

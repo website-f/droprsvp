@@ -2,6 +2,7 @@ import { AppearanceToggle } from '@/components/appearance-toggle';
 import { Breadcrumbs } from '@/components/breadcrumbs';
 import { MessagesButton } from '@/components/chat/messages-button';
 import { NotificationBell } from '@/components/notification-bell';
+import { RegionSwitcher } from '@/components/region-switcher';
 import { SidebarTrigger } from '@/components/ui/sidebar';
 import type { BreadcrumbItem as BreadcrumbItemType } from '@/types';
 
@@ -17,6 +18,8 @@ export function AppSidebarHeader({
                 <Breadcrumbs breadcrumbs={breadcrumbs} />
             </div>
             <div className="ml-auto flex items-center gap-2">
+                {/* The region, as on the public site — chosen here it stays on this page. */}
+                <RegionSwitcher compact stay className="h-9 px-2 text-sm" />
                 <MessagesButton />
                 <NotificationBell />
                 <AppearanceToggle />

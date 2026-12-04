@@ -22,7 +22,11 @@ class HomeController extends Controller
     /** The marketing landing page — featured upcoming events + category tiles. */
     public function index(Request $request)
     {
-        $featuredEvents = $this->upcoming()->limit(3)->get();
+        // As many as the admin's grid holds (Admin → Landing → Happening soon).
+        $grid = SiteContent::landing()['featured_events'];
+        $featuredEvents = ($grid['enabled'] ?? true)
+            ? $this->upcoming()->limit(max(2, min(6, (int) $grid['columns'])) * max(1, min(4, (int) $grid['rows'])))->get()
+            : collect();
         $featuredFaces = EventFaces::for($featuredEvents->pluck('id'));
         $featured = $featuredEvents->map(fn (Event $e) => $this->card($e, $featuredFaces))->values();
 
@@ -37,6 +41,8 @@ class HomeController extends Controller
             // is worse than none.
             ->image($home['image'] ?: null)
             ->canonical(Url::to())
+            // This home in every region search engines may list (hreflang).
+            ->regionAlternates()
             ->type('website')
             ->schema([
                 '@type' => 'ItemList',

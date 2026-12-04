@@ -38,7 +38,9 @@ class EventController extends Controller
 
         // An event has one address: its own region's. Reached through another
         // region (a link built while browsing /en-sg/), it moves there.
-        if (($event->region ?: Url::LOCALE) !== Regions::current()['code'] && Regions::isEnabled($event->region)) {
+        // An online event is open to every region, so it is shown wherever it
+        // is opened from (its canonical address stays its own region's).
+        if (! $event->is_online && ($event->region ?: Url::LOCALE) !== Regions::current()['code'] && Regions::isEnabled($event->region)) {
             $query = $request->getQueryString();
 
             return redirect(Url::in($event->region, 'e', $event->slug).($query ? '?'.$query : ''), 301);

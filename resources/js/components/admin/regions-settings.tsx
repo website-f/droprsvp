@@ -1,5 +1,5 @@
 import { useForm } from '@inertiajs/react';
-import { Check, Globe, Plus, Search, Star, X } from 'lucide-react';
+import { Check, Eye, EyeOff, Globe, Plus, Search, Star, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { AppSelect } from '@/components/ui/app-select';
 import { Button } from '@/components/ui/button';
@@ -13,12 +13,12 @@ export interface CatalogCountry { country: string; name: string; currency: strin
  * the world), remove one with its ×. Saved on its own.
  */
 export function RegionsSettings({ initial, catalog, areas, events }: {
-    initial: { enabled: string[]; default: string };
+    initial: { enabled: string[]; default: string; noindex?: string[] };
     catalog: CatalogCountry[];
     areas: string[];
     events: Record<string, number>;
 }) {
-    const form = useForm({ enabled: initial.enabled, default: initial.default });
+    const form = useForm({ enabled: initial.enabled, default: initial.default, noindex: initial.noindex ?? [] });
     const { data, setData, processing, errors } = form;
     const [q, setQ] = useState('');
     const [area, setArea] = useState('');
@@ -42,7 +42,11 @@ export function RegionsSettings({ initial, catalog, areas, events }: {
     };
     const remove = (code: string) => setData('enabled', data.enabled.filter((c) => c !== code));
     const toggle = (code: string) => setPicked((p) => (p.includes(code) ? p.filter((c) => c !== code) : [...p, code]));
-    const dirty = data.default !== initial.default || data.enabled.length !== initial.enabled.length || data.enabled.some((c) => !initial.enabled.includes(c));
+    const hiddenBefore = initial.noindex ?? [];
+    const dirty = data.default !== initial.default || data.enabled.length !== initial.enabled.length || data.enabled.some((c) => !initial.enabled.includes(c))
+        || data.noindex.length !== hiddenBefore.length || data.noindex.some((c) => !hiddenBefore.includes(c));
+    // Keep a region out of Google (it stays reachable) until it has content.
+    const toggleIndex = (code: string) => setData('noindex', data.noindex.includes(code) ? data.noindex.filter((c) => c !== code) : [...data.noindex, code]);
 
     return (
         <div className="grid gap-6">
@@ -69,6 +73,18 @@ export function RegionsSettings({ initial, catalog, areas, events }: {
                             <span>{c.name}</span>
                             {c.country === data.default && <Star className="size-3 fill-current" aria-label="Default" />}
                             {eventsIn(c.country) > 0 && <span className="rounded-full bg-muted px-1.5 text-[11px] text-muted-foreground">{eventsIn(c.country)} event{eventsIn(c.country) === 1 ? '' : 's'}</span>}
+                            {c.country !== data.default && (
+                                <button
+                                    type="button"
+                                    onClick={() => toggleIndex(c.country)}
+                                    aria-pressed={!data.noindex.includes(c.country)}
+                                    title={data.noindex.includes(c.country) ? `${c.name} is hidden from Google — click to let Google list it` : `${c.name} is listed on Google — click to hide it until it has content`}
+                                    aria-label={data.noindex.includes(c.country) ? `Show ${c.name} in Google` : `Hide ${c.name} from Google`}
+                                    className={cn('flex h-6 items-center gap-1 rounded-full px-1.5 text-[11px] font-medium', data.noindex.includes(c.country) ? 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300' : 'text-muted-foreground hover:bg-accent')}
+                                >
+                                    {data.noindex.includes(c.country) ? <><EyeOff className="size-3" /> Not in Google</> : <Eye className="size-3.5" />}
+                                </button>
+                            )}
                             <button
                                 type="button"
                                 onClick={() => remove(c.country)}
@@ -83,7 +99,10 @@ export function RegionsSettings({ initial, catalog, areas, events }: {
                     ))}
                 </ul>
                 {(errors.enabled || errors['enabled.0']) && <p className="mt-2 text-xs text-destructive">{errors.enabled ?? errors['enabled.0']}</p>}
-                <p className="mt-3 text-xs text-muted-foreground">Turning a region off hides its pages; its events stay safe and come back when you turn it on again.</p>
+                <p className="mt-3 text-xs text-muted-foreground">
+                    Turning a region off hides its pages; its events stay safe and come back when you turn it on again.
+                    The <Eye className="inline size-3" /> switch keeps a region <strong>open to visitors but out of Google</strong> (no sitemap, &ldquo;noindex&rdquo;) — use it for a region that has no events yet, so empty pages don&rsquo;t hurt your search ranking.
+                </p>
             </div>
 
             <div className="rounded-xl border border-border p-4">

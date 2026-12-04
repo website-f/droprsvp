@@ -62,6 +62,12 @@ class SiteController extends Controller
             'featured_organizers.enabled' => ['boolean'],
             'featured_organizers.heading' => ['nullable', 'string', 'max:120'],
             'featured_organizers.subheading' => ['nullable', 'string', 'max:200'],
+            'featured_events' => ['array'],
+            'featured_events.enabled' => ['boolean'],
+            'featured_events.heading' => ['nullable', 'string', 'max:120'],
+            'featured_events.subheading' => ['nullable', 'string', 'max:200'],
+            'featured_events.columns' => ['nullable', 'integer', 'min:2', 'max:6'],
+            'featured_events.rows' => ['nullable', 'integer', 'min:1', 'max:4'],
             'contact' => ['array'],
             'contact.enabled' => ['boolean'],
             'contact.heading' => ['nullable', 'string', 'max:120'],
@@ -79,6 +85,7 @@ class SiteController extends Controller
         $data['seo_text'] = SiteContent::landing()['seo_text'];
 
         Setting::putArray('landing_sections', $data);
+        app()->forgetInstance('site.landing.memo');
 
         return back()->with('success', 'Landing sections saved.');
     }
@@ -207,6 +214,7 @@ class SiteController extends Controller
             'body' => HtmlSanitizer::clean($data['body'] ?? '') ?? '',
         ];
         Setting::putArray('landing_sections', $sections);
+        app()->forgetInstance('site.landing.memo');
 
         return back()->with('success', 'SEO text block saved.');
     }

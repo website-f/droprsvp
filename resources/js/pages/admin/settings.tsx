@@ -41,7 +41,7 @@ function Field({ label, hint, children }: { label: string; hint?: string; childr
 interface PermissionSection { key: string; label: string }
 export default function Settings({ settings, rolePermissions, permissionSections, regions, regionCatalog = [], regionAreas = [], regionEvents = {}, countryRates = { foreign: {}, countries: {} }, airwallex, airwallexWebhook = '' }: {
     settings: SettingsData; rolePermissions: { staff: string[] }; permissionSections: PermissionSection[];
-    regions: { enabled: string[]; default: string }; regionCatalog?: CatalogCountry[]; regionAreas?: string[]; regionEvents?: Record<string, number>;
+    regions: { enabled: string[]; default: string; noindex?: string[] }; regionCatalog?: CatalogCountry[]; regionAreas?: string[]; regionEvents?: Record<string, number>;
     countryRates?: { foreign: Rate; countries: Record<string, Rate> }; airwallex?: AirwallexForm; airwallexWebhook?: string;
 }) {
     const flash = usePage().props.flash as { success?: string } | undefined;

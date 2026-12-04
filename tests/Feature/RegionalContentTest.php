@@ -245,7 +245,7 @@ class RegionalContentTest extends TestCase
         CmsPost::create(['title' => 'Everywhere', 'slug' => 'everywhere', 'status' => 'published', 'published_at' => now()->subDay()]);
 
         $pages = $this->get('/page-sitemap.xml')->assertOk()->getContent();
-        foreach (['/en-my/', '/en-sg/', '/en-sg/all/', '/en-th/blog/', '/en-my/pricing/', '/en-sg/pricing/'] as $path) {
+        foreach (['/en-my/', '/en-sg/', '/en-sg/all/', '/en-th/all/', '/en-my/pricing/', '/en-sg/pricing/'] as $path) {
             $this->assertStringContainsString('<loc>'.$this->abs($path).'</loc>', $pages, $path);
         }
 

@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\Event;
 use App\Models\SeatSection;
+use App\Support\EventSlug;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -29,7 +30,8 @@ class EventDuplicator
             $copy->published_at = null;
             $copy->boosted_until = null;
             $copy->appeal_status = null;
-            $copy->slug = $this->uniqueSlug($event->title.' copy');
+            // A placeholder until it is published (EventSlug::isCopy).
+            $copy->slug = EventSlug::unique($event->title.' copy');
             $copy->save();
 
             // 2. Seat sections first, without their ticket-type link (created next).
@@ -90,17 +92,5 @@ class EventDuplicator
 
             return $copy;
         });
-    }
-
-    private function uniqueSlug(string $title): string
-    {
-        $base = Str::slug($title) ?: 'event';
-        $slug = $base;
-        $i = 2;
-        while (Event::withTrashed()->where('slug', $slug)->exists()) {
-            $slug = $base.'-'.$i++;
-        }
-
-        return $slug;
     }
 }
