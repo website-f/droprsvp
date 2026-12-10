@@ -111,6 +111,8 @@ class CheckoutController extends Controller
 
         return Inertia::render('checkout/show', [
             'order' => $this->orderPayload($order),
+            // The organizer may have the "Notes for the organizer" box off.
+            'notesEnabled' => $order->event?->user?->allowsBuyerNotes() ?? true,
             // For the state -> city picker. A free-text city gave us "KL",
             // "kuala lumpur" and "K.L." for one place, and the city is what the
             // browse pages and the organizer's audience breakdown key on.
@@ -272,6 +274,11 @@ class CheckoutController extends Controller
             'consent.accepted' => 'Please agree to the terms to continue.',
         ]);
         unset($data['consent']);
+
+        // The box is off for this organizer: never store a note from a stale form.
+        if (! ($order->event?->user?->allowsBuyerNotes() ?? true)) {
+            unset($data['notes']);
+        }
 
         // Recorded now, when they chose it, rather than on payment: the choice
         // is theirs whether or not this particular order goes through.

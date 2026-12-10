@@ -51,7 +51,10 @@ export function regionHref(code: string): string {
  * that region's public home.
  */
 export function RegionSwitcher({ className, label = false, compact = false, stay = false }: { className?: string; label?: boolean; compact?: boolean; stay?: boolean }) {
-    const { region, regions = [] } = usePage().props as { region?: RegionOption; regions?: RegionOption[] };
+    // Only ever a list: a page that sends its own "regions" prop of another
+    // shape must not be able to break the header.
+    const { region, regions: sharedRegions } = usePage().props as { region?: RegionOption; regions?: unknown };
+    const regions = useMemo(() => (Array.isArray(sharedRegions) ? (sharedRegions as RegionOption[]) : []), [sharedRegions]);
     const [open, setOpen] = useState(false);
     const [q, setQ] = useState('');
 
@@ -149,7 +152,10 @@ export function RegionSwitcher({ className, label = false, compact = false, stay
  * alone: whoever followed a link there wants that page, wherever they are.
  */
 export function RegionAutoDetect() {
-    const { region, regions = [] } = usePage().props as { region?: RegionOption; regions?: RegionOption[] };
+    // Only ever a list: a page that sends its own "regions" prop of another
+    // shape must not be able to break the header.
+    const { region, regions: sharedRegions } = usePage().props as { region?: RegionOption; regions?: unknown };
+    const regions = useMemo(() => (Array.isArray(sharedRegions) ? (sharedRegions as RegionOption[]) : []), [sharedRegions]);
 
     useEffect(() => {
         if (!region || regions.length < 2) {

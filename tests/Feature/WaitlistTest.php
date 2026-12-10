@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Mail\WaitlistInvite;
 use App\Models\Event;
+use App\Models\Order;
 use App\Models\TicketType;
 use App\Models\User;
 use App\Models\WaitlistEntry;
@@ -22,7 +23,13 @@ class WaitlistTest extends TestCase
             'user_id' => ($host ?? $this->organizer())->id, 'title' => 'Hot Show', 'slug' => 'hot-show-'.uniqid(),
             'status' => 'published', 'visibility' => 'public', 'timezone' => 'Asia/Kuala_Lumpur', 'starts_at' => now()->addDays(3),
         ]);
-        TicketType::create(['event_id' => $event->id, 'name' => 'GA', 'price' => 30, 'currency' => 'MYR', 'quantity' => 10, 'sold' => 10, 'is_active' => true]);
+        $tt = TicketType::create(['event_id' => $event->id, 'name' => 'GA', 'price' => 30, 'currency' => 'MYR', 'quantity' => 10, 'sold' => 10, 'is_active' => true]);
+        // Really sold: ten issued tickets behind the counter (the event page
+        // recounts stock from live tickets, so a bare counter is not enough).
+        $order = Order::create(['reference' => 'DRSVP-'.strtoupper(uniqid()), 'event_id' => $event->id, 'status' => 'paid', 'buyer_name' => 'Fan', 'buyer_email' => 'fan@example.test', 'total' => 300]);
+        foreach (range(1, 10) as $i) {
+            $order->tickets()->create(['event_id' => $event->id, 'ticket_type_id' => $tt->id, 'attendee_name' => "Fan {$i}", 'status' => 'valid']);
+        }
 
         return $event;
     }

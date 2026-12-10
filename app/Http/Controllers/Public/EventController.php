@@ -10,6 +10,7 @@ use App\Models\Ticket;
 use App\Models\TicketType;
 use App\Models\User;
 use App\Services\TableAssignmentService;
+use App\Services\TicketStock;
 use App\Support\Chat\ChatLink;
 use App\Support\Cities;
 use App\Support\CountryRates;
@@ -62,6 +63,19 @@ class EventController extends Controller
             // this is the platform's own way to run a visible offer.
             'discountCodes' => fn ($q) => $q->advertisable()->orderBy('id'),
         ]);
+
+        // About to show something SOLD OUT? Make sure it really is: abandoned
+        // checkouts may still be holding its tickets (TicketStock). Only then —
+        // a page with tickets left costs nothing extra.
+        $looksSoldOut = $event->ticketTypes->contains(fn ($t) => $t->remaining() === 0)
+            || $event->seatSections->contains(fn ($s) => $s->ticketType?->remaining() === 0);
+        if ($looksSoldOut) {
+            app(TicketStock::class)->reconcile($event);
+            $event->load([
+                'ticketTypes' => fn ($q) => $q->where('is_active', true)->whereNull('seat_section_id')->orderBy('sort_order'),
+                'seatSections' => fn ($q) => $q->orderBy('sort_order')->with(['seats' => fn ($s) => $s->orderBy('sort_order'), 'ticketType']),
+            ]);
+        }
 
         $description = $this->metaDescription($event);
         $cover = $event->cover_image ? $this->absolute($event->cover_image) : null;

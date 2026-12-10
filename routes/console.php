@@ -10,7 +10,9 @@ Artisan::command('inspire', function () {
 
 // Return inventory held by abandoned (unpaid) carts. Needs the cPanel cron
 // `* * * * * php artisan schedule:run` to fire (see DEPLOY.md).
-Schedule::command('orders:release-stale')->everyTenMinutes()->withoutOverlapping();
+// The lock expires after 15 minutes: one run that died mid-way (a database
+// outage) must not stop releases for the default 24 hours.
+Schedule::command('orders:release-stale')->everyTenMinutes()->withoutOverlapping(15);
 
 // Report to GA every sale the buyer's browser did not (blocked tag, closed tab,
 // paid in the bank app and never came back). Same cron. See GoogleAnalytics.

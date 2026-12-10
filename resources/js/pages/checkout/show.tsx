@@ -46,7 +46,9 @@ interface Buyer { name: string | null; email: string | null; phone: string | nul
 
 interface Account { name: string; email: string }
 
-export default function CheckoutShow({ order, buyer, cities = [], customFields = [], ticketCount = 0, account = null, loginUrl, analytics = null, tableChoice = null }: {
+export default function CheckoutShow({ order, buyer, cities = [], customFields = [], ticketCount = 0, account = null, loginUrl, analytics = null, tableChoice = null, notesEnabled = true }: {
+    /** Off when the admin turned "Notes for the organizer" off for this organizer. */
+    notesEnabled?: boolean;
     order: OrderView; buyer: Buyer | null;
     /** Present when the buyer may pick their table. */
     tableChoice?: TableChoice | null;
@@ -366,11 +368,11 @@ export default function CheckoutShow({ order, buyer, cities = [], customFields =
                                     <AppSelect id="buyer_source" value={form.data.buyer_source} onChange={(v) => form.setData('buyer_source', v)} options={SOURCES} placeholder="Select one" />
                                     {errors.buyer_source && <p className="text-xs text-destructive">{errors.buyer_source}</p>}
                                 </div>
-                                <div className="grid gap-1.5 sm:col-span-2">
+                                {notesEnabled && <div className="grid gap-1.5 sm:col-span-2">
                                     <Label htmlFor="notes">Notes for the organizer</Label>
                                     <textarea id="notes" rows={3} className="w-full rounded-lg border border-input bg-card px-3 py-2 text-sm outline-none transition-[color,box-shadow] focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/20" value={form.data.notes} onChange={(e) => form.setData('notes', e.target.value)} placeholder="Dietary needs, accessibility, a question…" />
                                     {errors.notes && <p className="text-xs text-destructive">{errors.notes}</p>}
-                                </div>
+                                </div>}
                             </div>
                         </section>
 

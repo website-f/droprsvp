@@ -56,6 +56,7 @@ class User extends Authenticatable implements PasskeyUser
             'profile_completed_at' => 'datetime',
             'disabled_at' => 'datetime',
             'must_set_password' => 'boolean',
+            'buyer_notes' => 'boolean',
             'notification_preferences' => 'array',
             // Per-organizer booking-fee override (NULL = use the global rate).
             'platform_fee_percent' => 'decimal:2',
@@ -212,6 +213,18 @@ class User extends Authenticatable implements PasskeyUser
     public function events(): HasMany
     {
         return $this->hasMany(Event::class);
+    }
+
+    /**
+     * May buyers leave "Notes for the organizer" at checkout for this
+     * organizer's events? The admin's choice for them (users.buyer_notes),
+     * else the platform default (Settings → Organizers, on unless changed).
+     * Some organizers ask for it off: free-text requests they cannot honour
+     * (a table, a seat) turn into complaints.
+     */
+    public function allowsBuyerNotes(): bool
+    {
+        return $this->buyer_notes ?? (bool) Setting::get('buyer_notes_default', true);
     }
 
     /** Money paid (or being paid) out to this organizer. */

@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\Event;
 use App\Models\Setting;
+use App\Models\User;
 use App\Services\Payments\Airwallex;
 use App\Services\Payments\AirwallexGateway;
 use App\Support\CountryRates;
@@ -44,7 +45,11 @@ class SettingsController extends Controller
             ],
             // Regions: what is on, the default, every country that could be,
             // and how many events each region already has.
-            'regions' => [
+            // Not called "regions": that is the shared list of regions every
+            // page gets (the region picker in the top bar reads it), and a page
+            // prop of the same name replaced it — crashing the picker, and with
+            // it this whole page.
+            'regionSettings' => [
                 'enabled' => array_column(Regions::enabled(), 'country'),
                 'default' => Regions::default()['country'],
                 // Hidden from Google until they have content (still reachable).
@@ -55,6 +60,14 @@ class SettingsController extends Controller
             ])->values(),
             'regionAreas' => RegionCatalog::AREAS,
             'regionEvents' => Event::query()->selectRaw('region, count(*) as n')->groupBy('region')->pluck('n', 'region'),
+            // "Notes for the organizer" at checkout: the default, and the
+            // organizers an admin has set differently.
+            'buyerNotes' => [
+                'default' => (bool) Setting::get('buyer_notes_default', true),
+                'overrides' => User::whereNotNull('buyer_notes')->with('organizerProfile:id,user_id,business_name')->orderBy('name')->get()
+                    ->map(fn (User $u) => ['id' => $u->id, 'name' => $u->organizerProfile?->business_name ?: $u->name, 'email' => $u->email, 'enabled' => (bool) $u->buyer_notes])
+                    ->values(),
+            ],
             // Fees, tax and currency per country, on top of the defaults above.
             'countryRates' => CountryRates::raw(),
             // Airwallex (payments outside Malaysia). Secrets never leave the server.
@@ -179,6 +192,31 @@ class SettingsController extends Controller
         $result = $gateway->test();
 
         return back()->with($result['ok'] ? 'flash_success' : 'flash_error', $result['message']);
+    }
+
+    /**
+     * The "Notes for the organizer" box at checkout: on or off by default,
+     * and on or off for chosen organizers regardless of the default.
+     */
+    public function saveBuyerNotes(Request $request)
+    {
+        $data = $request->validate([
+            'default' => ['required', 'boolean'],
+            'overrides' => ['array', 'max:500'],
+            'overrides.*.id' => ['required', 'integer', 'exists:users,id'],
+            'overrides.*.enabled' => ['required', 'boolean'],
+        ]);
+
+        Setting::put('buyer_notes_default', $data['default'] ? '1' : '0');
+
+        $keep = collect($data['overrides'] ?? [])->keyBy('id');
+        // Organizers taken off the list follow the default again.
+        User::whereNotNull('buyer_notes')->whereNotIn('id', $keep->keys())->update(['buyer_notes' => null]);
+        foreach ($keep as $id => $row) {
+            User::whereKey($id)->update(['buyer_notes' => (bool) $row['enabled']]);
+        }
+
+        return back()->with('flash_success', 'Checkout notes saved.');
     }
 
     /** Save the role → section permission matrix. Superadmin only. */

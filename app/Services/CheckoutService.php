@@ -49,6 +49,10 @@ class CheckoutService
             throw ValidationException::withMessages(['items' => 'Select at least one ticket.']);
         }
 
+        // Give back tickets held by abandoned checkouts before checking what
+        // is left, so nobody is told "sold out" by a hold that has expired.
+        app(TicketStock::class)->reconcile($event);
+
         return DB::transaction(function () use ($event, $wanted, $seatIds, $userId) {
             $subtotal = 0.0;
             $currency = config('services.chip.currency', 'MYR');

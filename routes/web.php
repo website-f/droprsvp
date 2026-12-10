@@ -549,6 +549,7 @@ Route::middleware(['auth', 'verified', EnsureAboutYou::class])->group(function (
         Route::post('settings', [AdminSettingsController::class, 'update'])->name('settings.save');
         Route::post('settings/regions', [AdminSettingsController::class, 'saveRegions'])->name('settings.regions');
         Route::post('settings/country-rates', [AdminSettingsController::class, 'saveCountryRates'])->name('settings.country-rates');
+        Route::post('settings/buyer-notes', [AdminSettingsController::class, 'saveBuyerNotes'])->name('settings.buyer-notes');
         Route::post('settings/airwallex', [AdminSettingsController::class, 'saveAirwallex'])->name('settings.airwallex');
         Route::post('settings/airwallex/test', [AdminSettingsController::class, 'testAirwallex'])->name('settings.airwallex.test');
         // The role → section permission matrix (superadmin-only; guarded in the controller).
