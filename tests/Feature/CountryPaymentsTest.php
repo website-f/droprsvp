@@ -19,6 +19,7 @@ use App\Support\Receipt;
 use App\Support\ReceiptTemplate;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request as HttpRequest;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
@@ -60,7 +61,7 @@ class CountryPaymentsTest extends TestCase
 
     private function airwallexOn(): void
     {
-        Airwallex::save(['enabled' => true, 'env' => 'sandbox', 'client_id' => 'cid', 'account_id' => 'acct_1', 'api_key' => 'secret-key-1234', 'webhook_secret' => 'whsec']);
+        Airwallex::save(['enabled' => true, 'env' => 'sandbox', 'sandbox' => ['client_id' => 'cid', 'account_id' => 'acct_1', 'api_key' => 'secret-key-1234', 'webhook_secret' => 'whsec']]);
         CountryRates::forget();
     }
 
@@ -153,7 +154,7 @@ class CountryPaymentsTest extends TestCase
 
         $this->actingAs($admin)->get('/admin/settings')->assertInertia(fn (Assert $p) => $p
             ->where('countryRates.countries.SG.tax_label', 'GST')
-            ->where('airwallex.api_key_set', false));
+            ->where('airwallex.production.api_key_set', false));
     }
 
     public function test_checkout_charges_the_events_countrys_fee_tax_and_currency(): void
@@ -184,29 +185,97 @@ class CountryPaymentsTest extends TestCase
         $admin = $this->superadmin();
 
         $this->actingAs($admin)->post('/admin/settings/airwallex', [
-            'enabled' => true, 'env' => 'production', 'client_id' => 'cid', 'account_id' => 'acct_9',
-            'api_key' => 'live-key-abcd', 'webhook_secret' => 'whsec_1',
+            'enabled' => true, 'env' => 'production',
+            'production' => ['client_id' => 'cid', 'account_id' => 'acct_9', 'api_key' => 'live-key-abcd', 'webhook_secret' => 'whsec_1'],
+            'sandbox' => ['client_id' => 'sbx', 'account_id' => 'acct_sbx', 'api_key' => 'test-key-wxyz', 'webhook_secret' => 'whsec_test'],
         ])->assertSessionHasNoErrors();
 
         $stored = Setting::get('airwallex');
         $this->assertStringNotContainsString('live-key-abcd', (string) $stored);
         $this->assertStringNotContainsString('whsec_1', (string) $stored);
+        $this->assertStringNotContainsString('test-key-wxyz', (string) $stored);
         $this->assertTrue(Airwallex::configured());
         $this->assertSame('https://api.airwallex.com', Airwallex::baseUrl());
 
-        // Saving again with blank secrets keeps them.
-        $this->actingAs($admin)->post('/admin/settings/airwallex', ['enabled' => true, 'env' => 'production', 'client_id' => 'cid', 'account_id' => 'acct_9'])->assertSessionHasNoErrors();
+        // Saving again with blank secrets keeps them — both sets.
+        $this->actingAs($admin)->post('/admin/settings/airwallex', [
+            'enabled' => true, 'env' => 'production',
+            'production' => ['client_id' => 'cid', 'account_id' => 'acct_9'], 'sandbox' => ['client_id' => 'sbx', 'account_id' => 'acct_sbx'],
+        ])->assertSessionHasNoErrors();
         $this->assertSame('live-key-abcd', Airwallex::config()['api_key']);
+        $this->assertSame('test-key-wxyz', Airwallex::config('sandbox')['api_key']);
 
         $page = $this->actingAs($admin)->get('/admin/settings');
-        $page->assertInertia(fn (Assert $p) => $p->where('airwallex.api_key_set', true)->where('airwallex.api_key_hint', '••••abcd')->where('airwallex.configured', true));
+        $page->assertInertia(fn (Assert $p) => $p
+            ->where('airwallex.env', 'production')
+            ->where('airwallex.production.api_key_set', true)->where('airwallex.production.api_key_hint', '••••abcd')
+            ->where('airwallex.sandbox.api_key_hint', '••••wxyz')
+            ->where('airwallex.sandbox.webhook_url', route('webhooks.airwallex.sandbox'))
+            ->where('airwallex.configured', true));
         $this->assertStringNotContainsString('live-key-abcd', $page->getContent());
+
+        // One switch moves checkout to the sandbox; the live keys stay saved.
+        $this->actingAs($admin)->post('/admin/settings/airwallex', ['enabled' => true, 'env' => 'sandbox'])->assertSessionHasNoErrors();
+        $this->assertSame(['sandbox', 'https://api.sandbox.airwallex.com'], [Airwallex::activeEnv(), Airwallex::baseUrl()]);
+        $this->assertSame('live-key-abcd', Airwallex::config('production')['api_key']);
 
         // Only a superadmin.
         Role::findOrCreate('staff', 'web');
         $staff = User::factory()->create();
         $staff->assignRole('staff');
         $this->actingAs($staff)->post('/admin/settings/airwallex', ['env' => 'sandbox'])->assertForbidden();
+    }
+
+    public function test_settings_saved_before_there_were_two_environments_are_kept(): void
+    {
+        // The old single-set shape, as saved on the live site before.
+        Setting::putArray('airwallex', [
+            'enabled' => false, 'env' => 'production', 'client_id' => 'live-cid', 'account_id' => 'acct_live',
+            'api_key' => Crypt::encryptString('live-key-1b8c'), 'webhook_secret' => Crypt::encryptString('whsec-live'),
+        ]);
+
+        $this->assertSame(['live-cid', 'acct_live', 'live-key-1b8c', 'whsec-live'], array_values(array_intersect_key(Airwallex::config('production'), array_flip(['client_id', 'account_id', 'api_key', 'webhook_secret']))));
+        $this->assertSame('', Airwallex::config('sandbox')['client_id']);
+        $this->assertSame('production', Airwallex::activeEnv());
+
+        // Adding sandbox keys from the form keeps the live ones.
+        Airwallex::save(['enabled' => true, 'env' => 'sandbox', 'sandbox' => ['client_id' => 'sbx', 'account_id' => 'acct_sbx', 'api_key' => 'test-key'], 'production' => ['client_id' => 'live-cid', 'account_id' => 'acct_live']]);
+        $this->assertSame('live-key-1b8c', Airwallex::config('production')['api_key']);
+        $this->assertSame('test-key', Airwallex::config('sandbox')['api_key']);
+    }
+
+    public function test_an_order_stays_with_the_environment_it_was_paid_in(): void
+    {
+        Mail::fake();
+        $this->airwallexOn();   // sandbox
+        $this->fakeAirwallex();
+        [$event, $tt] = $this->event();
+        $order = $this->openOrder($event, $tt, 1);
+        $this->post(route('checkout.pay', $order), ['buyer_name' => 'Wei', 'buyer_email' => 'wei@example.sg', 'buyer_phone' => '6591234567', 'consent' => true])->assertRedirect();
+        $this->assertSame('sandbox', $order->fresh()->meta['airwallex_env']);
+        app(CheckoutService::class)->markPaid($order->fresh(), 'int_456');
+
+        // Switched to production since — the refund still goes to the sandbox.
+        Airwallex::save(['enabled' => true, 'env' => 'production', 'production' => ['client_id' => 'live', 'account_id' => 'acct_live', 'api_key' => 'live-key']]);
+        app(CheckoutService::class)->refund($order->fresh(), null, app(PaymentGateway::class));
+        Http::assertSent(fn (HttpRequest $r) => $r->url() === self::API.'/api/v1/pa/refunds/create');
+        Http::assertNotSent(fn (HttpRequest $r) => str_starts_with($r->url(), 'https://api.airwallex.com'));
+    }
+
+    public function test_the_sandbox_webhook_has_its_own_address_and_secret(): void
+    {
+        Mail::fake();
+        $this->airwallexOn();
+        [$event, $tt] = $this->event();
+        $order = $this->openOrder($event, $tt);
+        $body = json_encode(['name' => 'payment_intent.succeeded', 'data' => ['object' => ['id' => 'int_1', 'status' => 'SUCCEEDED', 'merchant_order_id' => $order->reference]]]);
+        $ts = (string) now()->getTimestampMs();
+        $headers = fn (string $secret) => ['CONTENT_TYPE' => 'application/json', 'HTTP_X_TIMESTAMP' => $ts, 'HTTP_X_SIGNATURE' => hash_hmac('sha256', $ts.$body, $secret)];
+
+        // The production address does not take a sandbox-signed message (no production secret saved).
+        $this->call('POST', '/webhooks/airwallex', [], [], [], $headers('whsec'), $body)->assertStatus(400);
+        $this->call('POST', '/webhooks/airwallex/sandbox', [], [], [], $headers('whsec'), $body)->assertOk();
+        $this->assertSame('paid', $order->fresh()->status);
     }
 
     public function test_the_admin_can_test_the_airwallex_connection(): void
@@ -277,7 +346,7 @@ class CountryPaymentsTest extends TestCase
             'latest_payment_attempt' => ['payment_method' => ['type' => 'card', 'card' => ['brand' => 'mastercard']]],
         ]]]);
         $ts = (string) now()->getTimestampMs();
-        $post = fn (string $sig) => $this->call('POST', '/webhooks/airwallex', [], [], [], [
+        $post = fn (string $sig) => $this->call('POST', '/webhooks/airwallex/sandbox', [], [], [], [
             'CONTENT_TYPE' => 'application/json', 'HTTP_X_TIMESTAMP' => $ts, 'HTTP_X_SIGNATURE' => $sig,
         ], $body);
 

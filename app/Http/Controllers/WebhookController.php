@@ -40,9 +40,10 @@ class WebhookController extends Controller
     }
 
     /** Airwallex: payment_intent.succeeded / checkout_session.completed for ticket orders. */
-    public function airwallex(Request $request, AirwallexGateway $gateway, CheckoutService $checkout): Response
+    public function airwallex(Request $request, AirwallexGateway $gateway, CheckoutService $checkout, string $env = 'production'): Response
     {
-        $parsed = $gateway->parseWebhook($request);
+        // Each environment posts to its own address, verified with its own secret.
+        $parsed = $gateway->parseWebhook($request, $env);
 
         if ($parsed === null) {
             return response('invalid signature', 400);

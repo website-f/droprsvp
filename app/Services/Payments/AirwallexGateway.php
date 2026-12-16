@@ -35,10 +35,13 @@ class AirwallexGateway implements ConfirmsPayments, PaymentGateway
 
     // ---- API plumbing ----------------------------------------------------------
 
-    /** A bearer token, reused until shortly before it expires (they last 30 minutes). */
-    public function token(bool $fresh = false): string
+    /**
+     * A bearer token for one environment (the active one when null), reused
+     * until shortly before it expires (they last 30 minutes).
+     */
+    public function token(?string $env = null, bool $fresh = false): string
     {
-        $c = Airwallex::config();
+        $c = Airwallex::config($env);
         $key = 'airwallex.token.'.$c['env'].'.'.md5($c['client_id'].$c['api_key'].'|'.$c['account_id']);
 
         if ($fresh) {
@@ -46,7 +49,7 @@ class AirwallexGateway implements ConfirmsPayments, PaymentGateway
         }
 
         return Cache::remember($key, now()->addMinutes(25), function () use ($c) {
-            $login = fn (array $extra = []) => Http::baseUrl(Airwallex::baseUrl())
+            $login = fn (array $extra = []) => Http::baseUrl(Airwallex::BASE[$c['env']])
                 ->acceptJson()
                 ->withHeaders(['x-client-id' => $c['client_id'], 'x-api-key' => $c['api_key'], ...$extra])
                 ->post('/api/v1/authentication/login');
@@ -68,22 +71,34 @@ class AirwallexGateway implements ConfirmsPayments, PaymentGateway
         });
     }
 
-    private function api(): PendingRequest
+    private function api(?string $env = null): PendingRequest
     {
-        return Http::baseUrl(Airwallex::baseUrl())
+        $c = Airwallex::config($env);
+
+        return Http::baseUrl(Airwallex::BASE[$c['env']])
             ->acceptJson()
             ->timeout(20)
-            ->withToken($this->token())
-            ->withHeaders(['x-api-version' => Airwallex::config()['api_version']]);
+            ->withToken($this->token($c['env']))
+            ->withHeaders(['x-api-version' => $c['api_version']]);
     }
 
-    /** Check the saved credentials work. @return array{ok: bool, message: string} */
-    public function test(): array
+    /** The environment an order was paid in (its own, recorded at checkout), else the active one. */
+    private function envFor(Order $order): string
     {
-        try {
-            $this->token(fresh: true);
+        $env = $order->meta['airwallex_env'] ?? null;
 
-            return ['ok' => true, 'message' => 'Connected to Airwallex ('.Airwallex::config()['env'].').'];
+        return in_array($env, Airwallex::ENVS, true) ? $env : Airwallex::activeEnv();
+    }
+
+    /** Check one environment's saved credentials work. @return array{ok: bool, message: string} */
+    public function test(?string $env = null): array
+    {
+        $env = Airwallex::config($env)['env'];
+
+        try {
+            $this->token($env, fresh: true);
+
+            return ['ok' => true, 'message' => 'Connected to Airwallex ('.$env.').'];
         } catch (\Throwable $e) {
             return ['ok' => false, 'message' => $e->getMessage()];
         }
@@ -100,11 +115,13 @@ class AirwallexGateway implements ConfirmsPayments, PaymentGateway
     public function createCheckout(Order $order): string
     {
         $order->loadMissing('event');
+        // Paid in the environment switched on now — and remembered on the
+        // order, so its refund and webhooks go to that same environment later.
         $c = Airwallex::config();
         $currency = strtoupper((string) $order->currency);
         $country = CountryRates::countryOf($order->event?->region);
 
-        $res = $this->api()->post('/api/v1/checkout/checkout_sessions/create', array_filter([
+        $res = $this->api($c['env'])->post('/api/v1/checkout/checkout_sessions/create', array_filter([
             'request_id' => (string) Str::uuid(),
             'account_id' => $c['account_id'],
             'mode' => 'PAYMENT',
@@ -137,7 +154,7 @@ class AirwallexGateway implements ConfirmsPayments, PaymentGateway
             throw new RuntimeException('Airwallex checkout failed ('.$res->status().'): '.Str::limit((string) ($res->json('message') ?? $res->body()), 300));
         }
 
-        $order->update(['payment_ref' => (string) $res->json('id')]);
+        $order->update(['payment_ref' => (string) $res->json('id'), 'meta' => [...($order->meta ?? []), 'airwallex_env' => $c['env']]]);
 
         return (string) $res->json('url');
     }
@@ -147,14 +164,15 @@ class AirwallexGateway implements ConfirmsPayments, PaymentGateway
     /** The settled payment intent behind an order, or null while it is not paid. */
     private function succeededIntent(Order $order): ?array
     {
-        $intentId = $this->intentId($order->payment_ref);
-        $intent = $intentId ? $this->fetch('/api/v1/pa/payment_intents/'.$intentId) : null;
+        $env = $this->envFor($order);
+        $intentId = $this->intentId($order->payment_ref, $env);
+        $intent = $intentId ? $this->fetch('/api/v1/pa/payment_intents/'.$intentId, $env) : null;
 
         return ($intent['status'] ?? null) === 'SUCCEEDED' ? $intent : null;
     }
 
     /** The payment intent id for a stored reference (a session id or an intent id). */
-    private function intentId(?string $ref): ?string
+    private function intentId(?string $ref, string $env): ?string
     {
         if (! $ref) {
             return null;
@@ -163,7 +181,7 @@ class AirwallexGateway implements ConfirmsPayments, PaymentGateway
             return $ref;
         }
 
-        return $this->fetch('/api/v1/checkout/checkout_sessions/'.$ref)['payment_intent_id'] ?? null;
+        return $this->fetch('/api/v1/checkout/checkout_sessions/'.$ref, $env)['payment_intent_id'] ?? null;
     }
 
     public function isPaid(Order $order): bool
@@ -183,21 +201,22 @@ class AirwallexGateway implements ConfirmsPayments, PaymentGateway
     }
 
     /** @return array<string, mixed>|null */
-    private function fetch(string $path): ?array
+    private function fetch(string $path, string $env): ?array
     {
-        if (array_key_exists($path, $this->fetched)) {
-            return $this->fetched[$path];
+        $key = $env.':'.$path;
+        if (array_key_exists($key, $this->fetched)) {
+            return $this->fetched[$key];
         }
 
         try {
-            $res = $this->api()->get($path);
+            $res = $this->api($env)->get($path);
         } catch (\Throwable $e) {
             report($e);
 
             return null;
         }
 
-        return $this->fetched[$path] = $res->successful() ? (array) $res->json() : null;
+        return $this->fetched[$key] = $res->successful() ? (array) $res->json() : null;
     }
 
     /** ['method' => 'card', 'brand' => 'visa'] from an intent's latest attempt. */
@@ -226,9 +245,14 @@ class AirwallexGateway implements ConfirmsPayments, PaymentGateway
      * x-timestamp header followed by the raw body, keyed with the endpoint's
      * secret (Airwallex → Developer → Webhooks).
      */
-    public function parseWebhook(Request $request): ?array
+    /**
+     * @param  string|null  $env  which environment's webhook address it came in
+     *                            on (each has its own URL and secret); null = active
+     */
+    public function parseWebhook(Request $request, ?string $env = null): ?array
     {
-        $secret = Airwallex::config()['webhook_secret'];
+        $env = Airwallex::config($env)['env'];
+        $secret = Airwallex::config($env)['webhook_secret'];
         $timestamp = (string) $request->header('x-timestamp', '');
         $signature = (string) $request->header('x-signature', '');
 
@@ -261,7 +285,7 @@ class AirwallexGateway implements ConfirmsPayments, PaymentGateway
         // only counts once its intent has succeeded.
         if ($name === 'checkout_session.completed') {
             $intentId = $object['payment_intent_id'] ?? null;
-            $intent = $intentId ? $this->fetch('/api/v1/pa/payment_intents/'.$intentId) : null;
+            $intent = $intentId ? $this->fetch('/api/v1/pa/payment_intents/'.$intentId, $env) : null;
 
             return [
                 'reference' => $object['metadata']['reference'] ?? ($intent['merchant_order_id'] ?? null),
@@ -279,7 +303,8 @@ class AirwallexGateway implements ConfirmsPayments, PaymentGateway
 
     public function refund(Order $order, ?float $amount = null): bool
     {
-        $intentId = $this->intentId($order->payment_ref);
+        $env = $this->envFor($order);
+        $intentId = $this->intentId($order->payment_ref, $env);
 
         if (! $intentId) {
             return false;
@@ -288,7 +313,7 @@ class AirwallexGateway implements ConfirmsPayments, PaymentGateway
         $currency = strtoupper((string) $order->currency);
 
         try {
-            $res = $this->api()->post('/api/v1/pa/refunds/create', [
+            $res = $this->api($env)->post('/api/v1/pa/refunds/create', [
                 'request_id' => (string) Str::uuid(),
                 'payment_intent_id' => $intentId,
                 'amount' => self::amount($amount ?? (float) $order->total, $currency),

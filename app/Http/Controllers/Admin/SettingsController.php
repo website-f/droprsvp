@@ -72,7 +72,7 @@ class SettingsController extends Controller
             'countryRates' => CountryRates::raw(),
             // Airwallex (payments outside Malaysia). Secrets never leave the server.
             'airwallex' => Airwallex::forForm(),
-            'airwallexWebhook' => route('webhooks.airwallex'),
+
             // Role → admin-section permission matrix (superadmin edits this).
             'rolePermissions' => RolePermissions::matrix(),
             'permissionSections' => RolePermissions::sectionList(),
@@ -155,27 +155,35 @@ class SettingsController extends Controller
     {
         abort_unless($request->user()->hasRole('superadmin'), 403);
 
+        $set = fn (string $env) => [
+            "{$env}" => ['array'],
+            "{$env}.client_id" => ['nullable', 'string', 'max:120'],
+            "{$env}.account_id" => ['nullable', 'string', 'max:120'],
+            "{$env}.api_key" => ['nullable', 'string', 'max:500'],
+            "{$env}.webhook_secret" => ['nullable', 'string', 'max:500'],
+            "{$env}.api_version" => ['nullable', 'string', 'max:20', 'regex:/^\d{4}-\d{2}-\d{2}$/'],
+            "{$env}.clear_api_key" => ['boolean'],
+            "{$env}.clear_webhook_secret" => ['boolean'],
+        ];
+
         $data = $request->validate([
             'enabled' => ['boolean'],
+            // Which set checkout uses: sandbox (testing) or production (live).
             'env' => ['required', 'in:sandbox,production'],
-            'client_id' => ['nullable', 'string', 'max:120'],
-            'account_id' => ['nullable', 'string', 'max:120'],
-            'api_key' => ['nullable', 'string', 'max:500'],
-            'webhook_secret' => ['nullable', 'string', 'max:500'],
-            'api_version' => ['nullable', 'string', 'max:20', 'regex:/^\d{4}-\d{2}-\d{2}$/'],
-            'clear_api_key' => ['boolean'],
-            'clear_webhook_secret' => ['boolean'],
+            ...$set('sandbox'),
+            ...$set('production'),
         ]);
 
         Airwallex::save($data);
         CountryRates::forget();
 
+        $env = Airwallex::activeEnv();
         if ($request->boolean('enabled') && ! Airwallex::configured()) {
-            return back()->with('flash_warning', 'Saved, but Airwallex stays off until the client ID, API key and account ID are all filled in.');
+            return back()->with('flash_warning', 'Saved, but Airwallex stays off until the '.$env.' client ID, API key and account ID are all filled in.');
         }
 
         return back()->with('flash_success', Airwallex::configured()
-            ? 'Airwallex saved — events outside Malaysia now take payment through it.'
+            ? 'Airwallex saved — events outside Malaysia now pay through Airwallex '.strtoupper($env).($env === 'sandbox' ? ' (test cards only, no real money).' : ' (live payments).')
             : 'Airwallex settings saved.');
     }
 
@@ -184,12 +192,13 @@ class SettingsController extends Controller
     {
         abort_unless($request->user()->hasRole('superadmin'), 403);
 
-        $c = Airwallex::config();
+        $env = $request->input('env') === 'production' ? 'production' : ($request->input('env') === 'sandbox' ? 'sandbox' : null);
+        $c = Airwallex::config($env);
         if ($c['client_id'] === '' || $c['api_key'] === '') {
-            return back()->with('flash_error', 'Save a client ID and API key first.');
+            return back()->with('flash_error', 'Save a '.$c['env'].' client ID and API key first.');
         }
 
-        $result = $gateway->test();
+        $result = $gateway->test($c['env']);
 
         return back()->with($result['ok'] ? 'flash_success' : 'flash_error', $result['message']);
     }

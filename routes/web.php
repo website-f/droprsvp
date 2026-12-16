@@ -200,6 +200,7 @@ Route::post('orders/{order}/analytics/claim', [CheckoutController::class, 'analy
 Route::post('orders/{order}/analytics/ack', [CheckoutController::class, 'analyticsAck'])->middleware('throttle:30,1')->name('checkout.analytics.ack');
 Route::post('webhooks/chip', [WebhookController::class, 'chip'])->name('webhooks.chip');
 Route::post('webhooks/airwallex', [WebhookController::class, 'airwallex'])->name('webhooks.airwallex');
+Route::post('webhooks/airwallex/sandbox', [WebhookController::class, 'airwallex'])->defaults('env', 'sandbox')->name('webhooks.airwallex.sandbox');
 Route::post('webhooks/chip-send', [WebhookController::class, 'chipSend'])->name('webhooks.chip-send');
 Route::post('webhooks/promotions', [WebhookController::class, 'promotions'])->name('promotions.webhook');
 Route::post('webhooks/edm-credits', [WebhookController::class, 'edmCredits'])->name('edm-credits.webhook');

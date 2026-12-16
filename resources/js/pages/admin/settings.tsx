@@ -40,10 +40,10 @@ function Field({ label, hint, children }: { label: string; hint?: string; childr
 }
 
 interface PermissionSection { key: string; label: string }
-export default function Settings({ settings, rolePermissions, permissionSections, regionSettings: regions, regionCatalog = [], regionAreas = [], regionEvents = {}, countryRates = { foreign: {}, countries: {} }, airwallex, airwallexWebhook = '', buyerNotes }: {
+export default function Settings({ settings, rolePermissions, permissionSections, regionSettings: regions, regionCatalog = [], regionAreas = [], regionEvents = {}, countryRates = { foreign: {}, countries: {} }, airwallex, buyerNotes }: {
     settings: SettingsData; rolePermissions: { staff: string[] }; permissionSections: PermissionSection[];
     regionSettings: { enabled: string[]; default: string; noindex?: string[] }; regionCatalog?: CatalogCountry[]; regionAreas?: string[]; regionEvents?: Record<string, number>;
-    countryRates?: { foreign: Rate; countries: Record<string, Rate> }; airwallex?: AirwallexForm; airwallexWebhook?: string;
+    countryRates?: { foreign: Rate; countries: Record<string, Rate> }; airwallex?: AirwallexForm;
     buyerNotes?: { default: boolean; overrides: { id: number; name: string; email: string; enabled: boolean }[] };
 }) {
     const flash = usePage().props.flash as { success?: string } | undefined;
@@ -182,7 +182,7 @@ export default function Settings({ settings, rolePermissions, permissionSections
                     )}
 
                     {tab === 'airwallex' && airwallex && (
-                        <AirwallexSettings initial={airwallex} webhookUrl={airwallexWebhook} />
+                        <AirwallexSettings initial={airwallex} />
                     )}
 
                     {tab === 'ticketing' && (
