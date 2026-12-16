@@ -39,17 +39,26 @@ class AirwallexGateway implements ConfirmsPayments, PaymentGateway
     public function token(bool $fresh = false): string
     {
         $c = Airwallex::config();
-        $key = 'airwallex.token.'.$c['env'].'.'.md5($c['client_id'].$c['api_key']);
+        $key = 'airwallex.token.'.$c['env'].'.'.md5($c['client_id'].$c['api_key'].'|'.$c['account_id']);
 
         if ($fresh) {
             Cache::forget($key);
         }
 
         return Cache::remember($key, now()->addMinutes(25), function () use ($c) {
-            $res = Http::baseUrl(Airwallex::baseUrl())
+            $login = fn (array $extra = []) => Http::baseUrl(Airwallex::baseUrl())
                 ->acceptJson()
-                ->withHeaders(['x-client-id' => $c['client_id'], 'x-api-key' => $c['api_key']])
+                ->withHeaders(['x-client-id' => $c['client_id'], 'x-api-key' => $c['api_key'], ...$extra])
                 ->post('/api/v1/authentication/login');
+
+            // An organisation-level (scoped) key covers several accounts and has
+            // to say which one it acts for: x-login-as = the account ID. A key
+            // made inside one account doesn't need it and may refuse it, so on
+            // a 4xx we sign in again without it.
+            $res = $c['account_id'] !== '' ? $login(['x-login-as' => $c['account_id']]) : $login();
+            if ($c['account_id'] !== '' && $res->clientError()) {
+                $res = $login();
+            }
 
             if (! $res->successful() || ! $res->json('token')) {
                 throw new RuntimeException('Airwallex sign-in failed ('.$res->status().'): '.Str::limit((string) ($res->json('message') ?? $res->body()), 200));

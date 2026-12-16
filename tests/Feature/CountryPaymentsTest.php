@@ -240,6 +240,9 @@ class CountryPaymentsTest extends TestCase
             && (float) $r['line_items'][0]['price']['unit_amount'] === 150.0
             && $r['payment_intent_data']['merchant_order_id'] === $order->reference
             && $r->header('Authorization')[0] === 'Bearer tok');
+        // An organisation key signs in for the DropRSVP account.
+        Http::assertSent(fn (HttpRequest $r) => str_ends_with($r->url(), '/authentication/login')
+            && ($r->header('x-login-as')[0] ?? null) === 'acct_1');
 
         $this->get(route('checkout.return', ['reference' => $order->reference]))->assertRedirect(route('checkout.confirmation', $order));
 
