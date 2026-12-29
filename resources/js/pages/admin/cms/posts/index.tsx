@@ -6,6 +6,7 @@ import { useConfirm } from '@/components/confirm-dialog';
 import { ResponsiveTable } from '@/components/responsive-table';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { localTime } from '@/lib/local-time';
 import { region } from '@/lib/routes';
 
 interface PostRow { id: number; title: string; slug: string; status: string; category: string | null; updated_at: string; published_at: string | null; regions?: string[] | null; region_names?: string | null }
@@ -63,7 +64,7 @@ export default function PostsIndex({ posts: all, regionOptions = [] }: { posts: 
                                             <div className="font-medium">{p.title}</div>
                                             <div className="text-xs text-muted-foreground">
                                                 {p.region_names ? <span className="mr-1 rounded bg-muted px-1.5 py-0.5 font-medium">Only {p.region_names}</span> : null}
-                                                /{p.regions?.[0] ?? region()}/blog/{p.slug}/ · {p.status === 'scheduled' && p.published_at ? `goes live ${p.published_at}` : p.updated_at}</div>
+                                                /{p.regions?.[0] ?? region()}/blog/{p.slug}/ · {p.status === 'scheduled' && p.published_at ? `goes live ${localTime(p.published_at)}` : p.updated_at}</div>
                                         </td>
                                         <td className="px-4 py-3 text-muted-foreground">{p.category ?? '—'}</td>
                                         <td className="px-4 py-3"><Badge variant={p.status === 'published' ? 'default' : p.status === 'scheduled' ? 'outline' : 'secondary'} className="capitalize">{p.status}</Badge></td>

@@ -13,6 +13,7 @@ import { CreatableSelect } from '@/components/ui/creatable-select';
 import { DateTimePicker } from '@/components/ui/date-time-picker';
 import { Label } from '@/components/ui/label';
 import { useUnsavedChanges } from '@/hooks/use-unsaved-changes';
+import { fromPickerValue, localZoneName, toPickerValue } from '@/lib/local-time';
 import { region } from '@/lib/routes';
 import { uploadImageWithToast } from '@/lib/upload';
 
@@ -23,12 +24,7 @@ const emptySeo = (): SeoData => ({ seo_title: null, meta_description: null, focu
 const area = 'w-full rounded-lg border border-input bg-background px-3 py-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/20';
 
 /** "YYYY-MM-DDTHH:mm" for a moment `minutes` from now, in the browser's zone. */
-const inMinutes = (minutes: number) => {
-    const d = new Date(Date.now() + minutes * 60_000);
-    const pad = (n: number) => String(n).padStart(2, '0');
-
-    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
-};
+const inMinutes = (minutes: number) => toPickerValue(new Date(Date.now() + minutes * 60_000).toISOString());
 
 const STATUS_META: Record<Status, { label: string; tone: 'default' | 'secondary' | 'outline' }> = {
     published: { label: 'Published', tone: 'default' },
@@ -48,7 +44,7 @@ export default function PostForm({ post, categories, regionOptions = [] }: { pos
         cover_image: post?.cover_image ?? '',
         category: post?.category ?? '',
         status: (post?.status as Status) ?? 'draft',
-        published_at: post?.published_at ?? '',
+        published_at: toPickerValue(post?.published_at),
         seo: post?.seo ?? emptySeo(),
         // The countries this post is for; empty = every region.
         regions: post?.regions ?? [],
@@ -86,7 +82,8 @@ return;
         // checked against the clock now, not when the page was opened.
         const future = !!data.published_at && new Date(data.published_at).getTime() > Date.now();
         const resolved: Status = status === 'draft' ? 'draft' : (future ? 'scheduled' : 'published');
-        form.transform((d) => ({ ...d, status: resolved }));
+        // Sent as an exact moment, so the server cannot mistake whose clock it is.
+        form.transform((d) => ({ ...d, status: resolved, published_at: fromPickerValue(d.published_at) }));
 
         if (isEdit) {
             form.put(`/admin/cms/posts/${post!.id}`);
@@ -126,6 +123,7 @@ return;
                                     {isFuture
                                         ? 'A future date schedules the post — it publishes itself at that moment.'
                                         : 'Leave empty to publish the moment you press Publish.'}
+                                    {' '}Times are in your computer’s time ({localZoneName()}).
                                 </p>
                                 {errors.published_at && <p className="text-xs text-destructive">{errors.published_at}</p>}
                             </div>

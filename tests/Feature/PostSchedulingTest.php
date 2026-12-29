@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\CmsPost;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
 use Spatie\Permission\Models\Role;
 use Tests\TestCase;
 
@@ -43,7 +44,7 @@ class PostSchedulingTest extends TestCase
         $at = now()->addDays(2);
 
         $this->actingAs($this->admin())
-            ->post('/admin/cms/posts', $this->payload(['status' => 'scheduled', 'published_at' => $at->toDateTimeString()]))
+            ->post('/admin/cms/posts', $this->payload(['status' => 'scheduled', 'published_at' => $at->toIso8601String()]))
             ->assertRedirect();
 
         $post = CmsPost::firstOrFail();
@@ -91,10 +92,62 @@ class PostSchedulingTest extends TestCase
     public function test_scheduling_a_date_in_the_past_just_publishes_it(): void
     {
         $this->actingAs($this->admin())
-            ->post('/admin/cms/posts', $this->payload(['status' => 'scheduled', 'published_at' => now()->subHour()->toDateTimeString()]))
+            ->post('/admin/cms/posts', $this->payload(['status' => 'scheduled', 'published_at' => now()->subHour()->toIso8601String()]))
             ->assertRedirect();
 
         $this->assertSame('published', CmsPost::firstOrFail()->status);
+    }
+
+    /**
+     * A post published at 11:53 AM with today's 12:53 PM as its date was kept as
+     * "published" for 8:53 PM: listed as Published, 404 on the site all day.
+     */
+    public function test_a_picked_time_is_local_time_not_utc(): void
+    {
+        $this->travelTo(Carbon::parse('2026-12-28 11:53:00', 'Asia/Kuala_Lumpur'));
+
+        $this->actingAs($this->admin())
+            ->post('/admin/cms/posts', $this->payload(['title' => 'Open House', 'status' => 'published', 'published_at' => '2026-12-28T12:53']))
+            ->assertSessionHas('success', 'Post scheduled. It is not on the site until its publish date.');
+
+        $post = CmsPost::firstOrFail();
+        $this->assertSame('scheduled', $post->status);
+        $this->assertSame('2026-12-28 04:53:00', $post->published_at->utc()->toDateTimeString());
+        $this->get('/en-my/blog/open-house')->assertNotFound();
+
+        $this->travelTo(Carbon::parse('2026-12-28 12:54:00', 'Asia/Kuala_Lumpur'));
+        $this->artisan('posts:publish-scheduled')->assertSuccessful();
+        $this->get('/en-my/blog/open-house')->assertOk();
+    }
+
+    /** From a computer set to Tokyo time, 12:53 there is 11:53 here: live at once. */
+    public function test_the_editors_exact_moment_is_kept_from_any_timezone(): void
+    {
+        $this->travelTo(Carbon::parse('2026-12-28 11:53:30', 'Asia/Kuala_Lumpur'));
+
+        $this->actingAs($this->admin())
+            ->post('/admin/cms/posts', $this->payload(['title' => 'Open House', 'status' => 'published', 'published_at' => '2026-12-28T12:53:00+09:00']))
+            ->assertSessionHas('success', 'Post saved. It is live on the site.');
+
+        $post = CmsPost::firstOrFail();
+        $this->assertSame('published', $post->status);
+        $this->get('/en-my/blog/open-house')->assertOk();
+
+        // The editor and the list get the moment itself, not a wall time.
+        $this->get("/admin/cms/posts/{$post->id}/edit")
+            ->assertInertia(fn ($p) => $p->where('post.published_at', '2026-12-28T03:53:00+00:00'));
+    }
+
+    /** Posts saved before the fix: the list says what a visitor would find. */
+    public function test_the_list_never_calls_a_post_published_before_its_date(): void
+    {
+        CmsPost::create([
+            'title' => 'Early', 'slug' => 'early', 'body' => '<p>x</p>',
+            'status' => 'published', 'published_at' => now()->addHour(),
+        ]);
+
+        $this->actingAs($this->admin())->get('/admin/cms/posts')
+            ->assertInertia(fn ($p) => $p->where('posts.0.status', 'scheduled'));
     }
 
     public function test_scheduling_requires_a_date(): void

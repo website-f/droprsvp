@@ -19,9 +19,11 @@ class CmsPostController extends Controller
     {
         return inertia('admin/cms/posts/index', [
             'posts' => CmsPost::with('category:id,name')->latest()->get()->map(fn ($p) => [
-                'id' => $p->id, 'title' => $p->title, 'slug' => $p->slug, 'status' => $p->status,
+                'id' => $p->id, 'title' => $p->title, 'slug' => $p->slug,
+                // Not on the site until its date, so not "published" yet.
+                'status' => $p->status === 'published' && $p->published_at?->isFuture() ? 'scheduled' : $p->status,
                 'category' => $p->category?->name, 'updated_at' => Dates::display($p->updated_at, 'j M Y'),
-                'published_at' => Dates::display($p->published_at, 'j M Y, g:i A'),
+                'published_at' => $p->published_at?->toIso8601String(),
                 // null = every region.
                 'regions' => $p->regions ? array_values($p->regions) : null,
                 'region_names' => $p->regions ? RegionVersions::names($p->regions) : null,
@@ -46,7 +48,7 @@ class CmsPostController extends Controller
         $post->save();
         $post->seo()->create($this->seoAttributes($data));
 
-        return redirect()->route('admin.cms.posts.index')->with('success', 'Post created.');
+        return redirect()->route('admin.cms.posts.index')->with('success', $this->savedMessage($post));
     }
 
     public function edit(CmsPost $post)
@@ -66,7 +68,7 @@ class CmsPostController extends Controller
         $post->save();
         $post->seo()->updateOrCreate([], $this->seoAttributes($data));
 
-        return redirect()->route('admin.cms.posts.index')->with('success', 'Post updated.');
+        return redirect()->route('admin.cms.posts.index')->with('success', $this->savedMessage($post));
     }
 
     public function destroy(CmsPost $post)
@@ -77,6 +79,15 @@ class CmsPostController extends Controller
     }
 
     // ---- helpers -----------------------------------------------------------
+
+    private function savedMessage(CmsPost $post): string
+    {
+        return match ($post->status) {
+            'scheduled' => 'Post scheduled. It is not on the site until its publish date.',
+            'published' => 'Post saved. It is live on the site.',
+            default => 'Draft saved.',
+        };
+    }
 
     private function validated(Request $request, ?int $ignoreId): array
     {
@@ -129,23 +140,29 @@ class CmsPostController extends Controller
     /**
      * Resolve the post's status + publish date.
      *
-     * A schedule whose moment has already passed is simply published now — the
-     * alternative is a post that sits in "scheduled" waiting for a date in the
-     * past, which never arrives. Editing a live post preserves its original
-     * date so its URL, ordering and "published on" line don't shift.
+     * The date decides, not the button: ahead of now is scheduled, otherwise it
+     * is live. A post used to be saved as "published" with a date still to
+     * come, which the list showed as Published while its page was a 404.
+     *
+     * The editor sends the exact moment (with its offset), so it is right from
+     * any timezone; a bare "2026-12-28T12:53" is read as our own local time.
+     * It was read as UTC, which made every picked time eight hours late.
+     *
+     * Editing a live post preserves its original date so its URL, ordering and
+     * "published on" line don't shift.
      *
      * @return array{0: string, 1: Carbon|null}
      */
     private function publishState(array $data, ?CmsPost $existing): array
     {
         $status = $data['status'];
-        $when = ! empty($data['published_at']) ? Carbon::parse($data['published_at']) : null;
+        $when = ! empty($data['published_at']) ? Carbon::parse($data['published_at'], Dates::tz())->utc() : null;
 
         if ($status === 'draft') {
             return ['draft', null];
         }
 
-        if ($status === 'scheduled' && $when && $when->isFuture()) {
+        if ($when?->isFuture()) {
             return ['scheduled', $when];
         }
 
@@ -209,8 +226,8 @@ class CmsPostController extends Controller
             'cover_image' => $post->cover_image,
             'category' => $post->category?->name,
             'status' => $post->status,
-            // "YYYY-MM-DDTHH:mm" — the DateTimePicker's value format.
-            'published_at' => $post->published_at?->format('Y-m-d\TH:i'),
+            // The exact moment; the editor shows it in the author's own time.
+            'published_at' => $post->published_at?->toIso8601String(),
             'regions' => array_values((array) $post->regions),
             'seo' => [
                 'seo_title' => $post->seo?->seo_title,
