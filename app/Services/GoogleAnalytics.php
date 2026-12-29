@@ -53,7 +53,7 @@ class GoogleAnalytics
     /** Paid orders GA has not heard about yet (refunded ones still were sales). */
     public static function unreported(): Builder
     {
-        return Order::query()
+        return Order::exceptTests()
             ->whereNotNull('paid_at')
             ->whereIn('status', ['paid', 'refunded'])
             ->whereNull('ga_reported_at');
@@ -70,7 +70,7 @@ class GoogleAnalytics
      */
     public static function tally(array $w): array
     {
-        $paid = Order::query()->whereNotNull('paid_at')->whereIn('status', ['paid', 'refunded'])
+        $paid = Order::exceptTests()->whereNotNull('paid_at')->whereIn('status', ['paid', 'refunded'])
             ->whereBetween('paid_at', [$w['from'], $w['to']]);
 
         $row = fn (Builder $q) => [
@@ -103,6 +103,7 @@ class GoogleAnalytics
     public static function browserMaySend(Order $order): bool
     {
         return $order->status === 'paid'
+            && ! $order->event?->isTest()
             && $order->ga_reported_at === null
             && $order->paid_at !== null
             && $order->paid_at->gt(now()->subHours(self::MAX_AGE_HOURS));

@@ -28,6 +28,7 @@ use App\Http\Controllers\Admin\MenuController;
 use App\Http\Controllers\Admin\OrganizerController as AdminOrganizerController;
 use App\Http\Controllers\Admin\OrganizerFeeController;
 use App\Http\Controllers\Admin\OverviewController as AdminOverviewController;
+use App\Http\Controllers\Admin\PaymentTestController;
 use App\Http\Controllers\Admin\PayoutController as AdminPayoutController;
 use App\Http\Controllers\Admin\SettingsController as AdminSettingsController;
 use App\Http\Controllers\Admin\SiteController as AdminSiteController;
@@ -553,6 +554,15 @@ Route::middleware(['auth', 'verified', EnsureAboutYou::class])->group(function (
         Route::post('settings/buyer-notes', [AdminSettingsController::class, 'saveBuyerNotes'])->name('settings.buyer-notes');
         Route::post('settings/airwallex', [AdminSettingsController::class, 'saveAirwallex'])->name('settings.airwallex');
         Route::post('settings/airwallex/test', [AdminSettingsController::class, 'testAirwallex'])->name('settings.airwallex.test');
+        // Payment tests: a hidden event that charges a small real amount, to
+        // check a gateway end to end. Superadmin only — it moves real money.
+        Route::middleware('role:superadmin')->prefix('payment-tests')->name('payment-tests.')->group(function () {
+            Route::get('/', [PaymentTestController::class, 'index'])->name('index');
+            Route::post('/', [PaymentTestController::class, 'store'])->name('store');
+            Route::post('orders/{order}/check', [PaymentTestController::class, 'check'])->name('check');
+            Route::post('orders/{order}/refund', [PaymentTestController::class, 'refund'])->name('refund');
+            Route::delete('{event}', [PaymentTestController::class, 'destroy'])->name('destroy');
+        });
         // The role → section permission matrix (superadmin-only; guarded in the controller).
         Route::post('settings/permissions', [AdminSettingsController::class, 'savePermissions'])->name('settings.permissions');
 

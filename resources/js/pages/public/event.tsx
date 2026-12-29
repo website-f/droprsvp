@@ -44,6 +44,8 @@ interface EventView {
     ticket_types: TicketTypeView[];
     /** Over: the page stays, but says so and stops selling. */
     has_ended: boolean;
+    /** Admin → Payment tests. */
+    is_test?: boolean;
     /** "Free", "RM 25.00", "RM 25.00 – RM 80.00" — null when there is nothing to price. */
     price_label: string | null;
     price_list: { name: string; price: string }[];
@@ -249,6 +251,13 @@ export default function PublicEvent({ event, participants, discussion, reviews, 
                 {event.status !== 'published' && (
                     <div className="bg-foreground px-4 py-2 text-center text-xs font-medium text-background sm:px-6">
                         Draft preview — only you can see this. Publish it to make it public.
+                    </div>
+                )}
+
+                {event.is_test && (
+                    <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 bg-amber-100 px-4 py-2 text-center text-xs font-medium text-amber-900 dark:bg-amber-950 dark:text-amber-200 sm:px-6">
+                        <span>Payment test — only superadmins can see this event. Paying charges the real amount.</span>
+                        <Link href="/admin/payment-tests" className="underline underline-offset-4">Payment tests</Link>
                     </div>
                 )}
 

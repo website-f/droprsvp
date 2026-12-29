@@ -16,7 +16,7 @@ class OverviewController extends Controller
     /** Superadmin platform overview + editable platform fee. */
     public function index()
     {
-        $paid = Order::where('status', 'paid');
+        $paid = Order::exceptTests()->where('status', 'paid');
         $gross = (float) (clone $paid)->sum(\DB::raw('total - refunded_amount'));
 
         return inertia('admin/overview', [
@@ -27,7 +27,7 @@ class OverviewController extends Controller
                 'organizers' => User::has('events')->count(),
                 'events' => Event::count(),
                 'published' => Event::where('status', 'published')->count(),
-                'tickets_sold' => Ticket::whereIn('status', ['valid', 'checked_in'])->count(),
+                'tickets_sold' => Ticket::whereNotIn('event_id', Event::testIds())->whereIn('status', ['valid', 'checked_in'])->count(),
                 'gross' => $gross,
                 // Buyer-paid booking fees the platform kept (non-refundable).
                 'platform_fees' => (float) Order::whereIn('status', ['paid', 'refunded'])->sum('fees'),

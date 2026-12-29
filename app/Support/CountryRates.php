@@ -136,7 +136,10 @@ final class CountryRates
     /** The rates for where an event happens (its region's country). */
     public static function forEvent(?Event $event): array
     {
-        return self::for(self::countryOf($event?->region));
+        $rates = self::for(self::countryOf($event?->region));
+
+        // A payment test charges exactly the amount the admin typed.
+        return $event?->isTest() ? ['tax_percent' => 0.0] + $rates : $rates;
     }
 
     /** "en-sg" → "SG" (also for a region that has since been switched off). */

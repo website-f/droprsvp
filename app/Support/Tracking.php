@@ -243,7 +243,7 @@ class Tracking
      */
     public static function purchasePayload(Order $order): ?array
     {
-        return $order->status === 'paid' ? self::payload($order) : null;
+        return $order->status === 'paid' && ! $order->event?->isTest() ? self::payload($order) : null;
     }
 
     /**
@@ -257,7 +257,8 @@ class Tracking
      */
     public static function checkoutPayload(Order $order): ?array
     {
-        return $order->status === 'pending' ? self::payload($order) : null;
+        // A payment test (Admin → Payment tests) is not a visitor buying.
+        return $order->status === 'pending' && ! $order->event?->isTest() ? self::payload($order) : null;
     }
 
     /** @return array<string, mixed> */

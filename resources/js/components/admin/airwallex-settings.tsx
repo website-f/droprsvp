@@ -1,4 +1,4 @@
-import { router, useForm } from '@inertiajs/react';
+import { Link, router, useForm } from '@inertiajs/react';
 import { CheckCircle2, Copy, FlaskConical, PlugZap, Rocket } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
@@ -175,7 +175,10 @@ export function AirwallexSettings({ initial }: { initial: AirwallexForm }) {
                 );
             })}
 
-            <div className="flex justify-end">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+                <p className="text-xs text-muted-foreground">
+                    “Test” only checks the keys. To see a card charged, <Link href="/admin/payment-tests" className="font-medium text-foreground underline underline-offset-4">make a payment test</Link>.
+                </p>
                 <Button type="button" disabled={processing} onClick={save}>Save Airwallex</Button>
             </div>
         </div>

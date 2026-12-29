@@ -38,7 +38,8 @@ class AnalyticsController extends Controller
         // One country's events only ('' = everywhere). Orders, tickets and
         // views follow their event's region.
         $region = $this->regionFilter($request);
-        $inRegion = fn ($q) => $region === '' ? $q : $q->whereIn('event_id', DB::table('events')->where('region', $region)->select('id'));
+        // Payment tests are never counted.
+        $inRegion = fn ($q) => $region === '' ? $q->whereNotIn('event_id', Event::testIds()) : $q->whereNotIn('event_id', Event::testIds())->whereIn('event_id', DB::table('events')->where('region', $region)->select('id'));
         $paid = $inRegion(Order::where('status', 'paid'));
         // Everything on the page — the headline cards included — follows the
         // period and the filters. The cards used to stay all-time totals

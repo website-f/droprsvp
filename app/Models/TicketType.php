@@ -38,7 +38,8 @@ class TicketType extends Model
 
     public function event(): BelongsTo
     {
-        return $this->belongsTo(Event::class);
+        // A payment test's own records still know their event.
+        return $this->belongsTo(Event::class)->withoutGlobalScope(Event::HIDE_TESTS);
     }
 
     public function tickets(): HasMany

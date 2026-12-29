@@ -7,9 +7,17 @@ use App\Models\User;
 
 class EventPolicy
 {
-    /** Superadmins can manage every event. */
-    public function before(User $user, string $ability): ?bool
+    /**
+     * Superadmins can manage every event — except a payment test, which is
+     * only managed from Admin → Payment tests (editing it here could make it
+     * public).
+     */
+    public function before(User $user, string $ability, mixed $event = null): ?bool
     {
+        if ($event instanceof Event && $event->isTest()) {
+            return false;
+        }
+
         return $user->hasRole('superadmin') ? true : null;
     }
 

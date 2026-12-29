@@ -45,7 +45,7 @@ class CheckoutFunnel
     /** Unpaid orders that have left their hold window. */
     public static function abandoned(): Builder
     {
-        return Order::query()
+        return Order::exceptTests()
             ->whereNull('paid_at')
             ->whereIn('status', ['pending', 'cancelled', 'failed'])
             ->where(fn (Builder $q) => $q
@@ -67,10 +67,10 @@ class CheckoutFunnel
             // One country's events (admin analytics' region filter).
             ->when($region !== null, fn ($x) => $x->whereIn('event_id', DB::table('events')->where('region', $region)->select('id')));
 
-        $started = $scope(Order::query())->count();
-        $details = $scope(Order::query())->whereNotNull('buyer_email')->count();
-        $paid = $scope(Order::query())->whereNotNull('paid_at')->count();
-        $inProgress = $scope(Order::query())->where('status', 'pending')->whereNull('paid_at')
+        $started = $scope(Order::exceptTests())->count();
+        $details = $scope(Order::exceptTests())->whereNotNull('buyer_email')->count();
+        $paid = $scope(Order::exceptTests())->whereNotNull('paid_at')->count();
+        $inProgress = $scope(Order::exceptTests())->where('status', 'pending')->whereNull('paid_at')
             ->where('created_at', '>=', now()->subMinutes(self::HOLD_MINUTES))->count();
 
         $rows = self::rows($w, $eventId);
@@ -194,7 +194,7 @@ class CheckoutFunnel
     /** Abandoned vs paid per day, for the trend chart. */
     public static function trend(array $w, ?int $eventId = null): array
     {
-        $paid = Order::query()->whereNotNull('paid_at')
+        $paid = Order::exceptTests()->whereNotNull('paid_at')
             ->whereBetween('created_at', [$w['from'], $w['to']])
             ->when($eventId !== null, fn ($x) => $x->where('event_id', $eventId))
             ->selectRaw('DATE(created_at) as d, COUNT(*) as c')->groupBy('d')->pluck('c', 'd');
@@ -243,7 +243,7 @@ class CheckoutFunnel
      */
     private static function recoveredKeys(Collection $orders): array
     {
-        $paid = Order::query()
+        $paid = Order::exceptTests()
             ->whereIn('event_id', $orders->pluck('event_id')->unique()->values())
             ->whereNotNull('paid_at')
             ->with('user:id,email')

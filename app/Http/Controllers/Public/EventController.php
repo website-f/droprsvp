@@ -209,6 +209,8 @@ class EventController extends Controller
                 'organizer_slug' => $event->user?->ensureSlug(),
                 'organizer_followers' => (int) ($event->user?->followers()->count() ?? 0),
                 'status' => $event->status,
+                // Admin → Payment tests: says on the page that only admins see it.
+                'is_test' => $event->isTest(),
                 'show_participants' => (bool) $event->show_participants,
                 'show_reviews' => (bool) $event->show_reviews,
                 'seating_enabled' => (bool) $event->seating_enabled,
@@ -447,14 +449,11 @@ class EventController extends Controller
         ];
     }
 
-    /** Published public/unlisted events are visible to all; the owner can preview any of their own. */
+    /** Whoever it is open to (Event::isOpenTo); the owner can also preview any of their own. */
     private function visibleTo(Request $request, Event $event): bool
     {
-        if ($event->status === 'published' && in_array($event->visibility, ['public', 'unlisted'], true)) {
-            return true;
-        }
-
-        return $request->user()?->id === $event->user_id;
+        return $event->isOpenTo($request->user())
+            || (! $event->isTest() && $request->user()?->id === $event->user_id);
     }
 
     /** Human date label in the event's own timezone, formatted server-side. */

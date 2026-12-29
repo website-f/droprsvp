@@ -24,7 +24,7 @@ class PlatformInsights
         $signups = User::query()->whereBetween('created_at', [$w['from'], $w['to']])
             ->selectRaw('DATE(created_at) as d, COUNT(*) as c')->groupBy('d')->pluck('c', 'd');
 
-        $paidAll = Order::query()->whereNotNull('paid_at')->whereNotNull('buyer_email');
+        $paidAll = Order::exceptTests()->whereNotNull('paid_at')->whereNotNull('buyer_email');
         $paidWindow = (clone $paidAll)->whereBetween('paid_at', [$w['from'], $w['to']]);
 
         $customers = (int) (clone $paidAll)->distinct()->count(DB::raw('LOWER(buyer_email)'));
@@ -76,7 +76,7 @@ class PlatformInsights
     /** Biggest spenders in the window. @return list<array<string,mixed>> */
     public static function topCustomers(array $w, callable $audience, int $limit = 10): array
     {
-        $rows = $audience(Order::query())
+        $rows = $audience(Order::exceptTests())
             ->whereNotNull('paid_at')->whereNotNull('buyer_email')
             ->where('status', 'paid')
             ->whereBetween('paid_at', [$w['from'], $w['to']])
@@ -100,7 +100,7 @@ class PlatformInsights
     /** Organizers ranked by takings in the window. @return list<array<string,mixed>> */
     public static function topOrganizers(array $w, int $limit = 10, ?string $region = null): array
     {
-        $rows = Order::query()
+        $rows = Order::exceptTests()
             ->join('events', 'events.id', '=', 'orders.event_id')
             ->where('orders.status', 'paid')
             ->when($region !== null, fn ($q) => $q->where('events.region', $region))

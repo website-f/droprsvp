@@ -61,7 +61,8 @@ class Ticket extends Model
 
     public function event(): BelongsTo
     {
-        return $this->belongsTo(Event::class);
+        // A payment test's own records still know their event.
+        return $this->belongsTo(Event::class)->withoutGlobalScope(Event::HIDE_TESTS);
     }
 
     /** Every day this ticket was checked in (one row per day). */

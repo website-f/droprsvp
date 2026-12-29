@@ -319,6 +319,7 @@ class FinanceController extends Controller
     {
         return DB::table('orders')
             ->leftJoin('events', 'orders.event_id', '=', 'events.id')
+            ->whereNotIn('orders.event_id', Event::testIds())
             ->whereIn('orders.status', ['paid', 'refunded'])
             ->selectRaw($this->columns(
                 type: "'ticket'",
@@ -340,6 +341,7 @@ class FinanceController extends Controller
     {
         return DB::table('orders')
             ->leftJoin('events', 'orders.event_id', '=', 'events.id')
+            ->whereNotIn('orders.event_id', Event::testIds())
             ->whereIn('orders.status', ['paid', 'refunded'])
             ->where('orders.fees', '>', 0)
             ->selectRaw($this->columns(
@@ -370,6 +372,7 @@ class FinanceController extends Controller
     {
         return DB::table('orders')
             ->leftJoin('events', 'orders.event_id', '=', 'events.id')
+            ->whereNotIn('orders.event_id', Event::testIds())
             ->where('orders.refunded_amount', '>', 0)
             ->selectRaw($this->columns(
                 type: "'refund'",

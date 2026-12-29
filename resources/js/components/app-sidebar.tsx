@@ -1,5 +1,5 @@
 import { Link, usePage } from '@inertiajs/react';
-import { Archive, AtSign, Contact, BadgeCheck, Ban, Banknote, Bot, CalendarDays, ChartColumn, CircleDollarSign, Coins, Crown, FileSearch, FileText, Flag, GalleryHorizontalEnd, Gauge, Image as ImageIcon, Inbox, LayoutGrid, LayoutTemplate, LifeBuoy, Mail, Megaphone, Menu, MessageCircle, MessagesSquare, Newspaper, Palette, PanelBottom, PanelRight, Receipt, ScrollText, Search, Send, Settings2, Shapes, ShieldCheck, SlidersHorizontal, Ticket, Undo2, UserRoundCheck, Users, Wallet, Workflow } from 'lucide-react';
+import { Archive, AtSign, Contact, BadgeCheck, Ban, Banknote, Bot, CalendarDays, ChartColumn, CircleDollarSign, Coins, Crown, FileSearch, FileText, Flag, FlaskConical, GalleryHorizontalEnd, Gauge, Image as ImageIcon, Inbox, LayoutGrid, LayoutTemplate, LifeBuoy, Mail, Megaphone, Menu, MessageCircle, MessagesSquare, Newspaper, Palette, PanelBottom, PanelRight, Receipt, ScrollText, Search, Send, Settings2, Shapes, ShieldCheck, SlidersHorizontal, Ticket, Undo2, UserRoundCheck, Users, Wallet, Workflow } from 'lucide-react';
 import AppLogo from '@/components/app-logo';
 import { NavGroup } from '@/components/nav-group';
 import { NavMain } from '@/components/nav-main';
@@ -48,7 +48,7 @@ const organizingNav: NavItem[] = [
 
 // Admin groups — each item tagged with its permission section so staff accounts
 // only see what a superadmin has granted them.
-type AdminNavItem = NavItem & { section: string };
+type AdminNavItem = NavItem & { section: string; superadmin?: boolean };
 const platformNav: AdminNavItem[] = [
     { title: 'Overview', href: '/admin/overview', icon: Gauge, section: 'overview' },
     { title: 'Analytics', href: '/admin/analytics', icon: ChartColumn, section: 'analytics' },
@@ -59,6 +59,7 @@ const platformNav: AdminNavItem[] = [
     { title: 'Payout requests', href: '/admin/payouts', icon: Banknote, section: 'payouts' },
     { title: 'Finance', href: '/admin/finance', icon: CircleDollarSign, section: 'finance' },
     { title: 'Refunds', href: '/admin/refunds', icon: Undo2, section: 'refunds' },
+    { title: 'Payment tests', href: '/admin/payment-tests', icon: FlaskConical, section: 'settings', superadmin: true },
     { title: 'Contact messages', href: '/admin/contact', icon: Inbox, section: 'contact' },
     { title: 'Archive', href: '/admin/archive', icon: Archive, section: 'archive' },
     { title: 'Settings', href: '/admin/settings', icon: Settings2, section: 'settings' },
@@ -134,7 +135,7 @@ export function AppSidebar() {
     // Staff only see sections they've been granted; superadmin gets everything.
     const contactOpen = (auth as { contact_open?: number } | undefined)?.contact_open ?? 0;
     const platformItems = platformNav
-        .filter((i) => sections.includes(i.section))
+        .filter((i) => sections.includes(i.section) && (!i.superadmin || auth?.is_superadmin))
         // Unanswered contact-form messages, counted on the menu item.
         .map((i) => (i.href === '/admin/contact' && contactOpen > 0 ? { ...i, badge: contactOpen } : i));
     const { unread } = useChatStore();

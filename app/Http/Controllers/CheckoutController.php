@@ -9,7 +9,6 @@ use App\Models\Order;
 use App\Services\CheckoutService;
 use App\Services\GoogleAnalytics;
 use App\Services\Payments\AirwallexGateway;
-use App\Services\Payments\ConfirmsPayments;
 use App\Services\Payments\Gateways;
 use App\Services\TableAssignmentService;
 use App\Support\Cities;
@@ -30,10 +29,10 @@ class CheckoutController extends Controller
     /** Reserve tickets and open a pending order from the event page selector. */
     public function start(Request $request, Event $event)
     {
-        abort_unless($event->status === 'published', 404);
-        // Public and unlisted events sell to anyone with the link; a private
-        // one only to its organizer (the same rule as viewing its page).
-        abort_unless(in_array($event->visibility, ['public', 'unlisted'], true) || $request->user()?->id === $event->user_id, 404);
+        // Public and unlisted events sell to anyone with the link, a private
+        // one only to its organizer, a payment test only to superadmins (the
+        // same rule as viewing its page).
+        abort_unless($event->isOpenTo($request->user()), 404);
 
         // An event that is over keeps its page, but nothing on it is for sale.
         // Tickets stayed buyable after the day unless the organizer happened
@@ -54,7 +53,9 @@ class CheckoutController extends Controller
         ]);
 
         // Intent-to-buy = a click on this event.
-        EventDailyStat::bump($event->id, 'clicks');
+        if (! $event->isTest()) {
+            EventDailyStat::bump($event->id, 'clicks');
+        }
 
         $order = $this->checkout->start($event, $data['items'] ?? [], $request->user()?->id, $data['seats'] ?? []);
 
@@ -388,7 +389,7 @@ class CheckoutController extends Controller
     }
 
     /** Where the real gateway redirects the buyer back to. */
-    public function return(Request $request, Gateways $gateways)
+    public function return(Request $request)
     {
         $reference = $request->query('reference_number') ?? $request->query('reference');
         $order = $reference ? Order::where('reference', $reference)->first() : null;
@@ -396,7 +397,7 @@ class CheckoutController extends Controller
         // The webhook is the source of truth, but it can lag the redirect — so if
         // the order is still pending, confirm directly with the gateway.
         if ($order && $order->status === 'pending') {
-            $this->reconcile($order, $gateways);
+            $this->checkout->reconcile($order);
         }
 
         if (! $order) {
@@ -412,23 +413,8 @@ class CheckoutController extends Controller
         return redirect()->route('checkout.confirmation', $order);
     }
 
-    /** Ask the order's gateway whether it is paid, and settle it if so. */
-    private function reconcile(Order $order, Gateways $gateways): bool
-    {
-        $gateway = $gateways->forOrder($order);
-
-        if (! $gateway instanceof ConfirmsPayments || ! $order->payment_ref || ! $gateway->isPaid($order)) {
-            return false;
-        }
-
-        $settled = $gateway->settlement($order);
-        $this->checkout->markPaid($order, $settled['payment_ref'] ?? $order->payment_ref, $settled['payment'] ?? []);
-
-        return true;
-    }
-
     /** Order confirmation with the issued tickets. */
-    public function confirmation(Request $request, Order $order, Gateways $gateways)
+    public function confirmation(Request $request, Order $order)
     {
         // Confirmation exposes buyer PII + the tickets' QR tokens, so it's gated
         // to the authenticated owner/organizer or the session that checked out.
@@ -440,7 +426,7 @@ class CheckoutController extends Controller
         // orders, so an old abandoned link never costs an API call per visit.
         if ($order->status === 'pending' && $order->payment_ref
             && $order->created_at?->gt(now()->subHours(2))
-            && $this->reconcile($order, $gateways)) {
+            && $this->checkout->reconcile($order)) {
             $order->refresh();
         }
 
@@ -526,6 +512,7 @@ class CheckoutController extends Controller
             'total' => (float) $order->total,
             'buyer_name' => $order->buyer_name,
             'buyer_email' => $order->buyer_email,
+            'is_test' => $event?->isTest() ?: null,
             'event' => [
                 'title' => $event?->title ?? 'Event no longer available',
                 'slug' => $event?->slug,

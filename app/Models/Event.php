@@ -11,10 +11,76 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\MorphOne;
 use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Database\Query\Builder as QueryBuilder;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 
 class Event extends Model
 {
     use SoftDeletes;
+
+    /**
+     * Visibility of a payment test (Admin → Payment tests): a published event
+     * that sells for real, but that only superadmins can open. Every query
+     * leaves these out — listings, dashboards, payouts, pickers — unless it
+     * asks for them with withTests().
+     */
+    public const TEST = 'test';
+
+    /** The global scope that leaves payment tests out. */
+    public const HIDE_TESTS = 'hide_tests';
+
+    protected static function booted(): void
+    {
+        static::addGlobalScope(self::HIDE_TESTS, fn (Builder $q) => $q->where($q->qualifyColumn('visibility'), '!=', self::TEST));
+    }
+
+    public function scopeWithTests(Builder $q): Builder
+    {
+        return $q->withoutGlobalScope(self::HIDE_TESTS);
+    }
+
+    public function isTest(): bool
+    {
+        return $this->visibility === self::TEST;
+    }
+
+    /** Ids of the payment-test events, as a subquery — for leaving their orders and tickets out of reports. */
+    public static function testIds(): QueryBuilder
+    {
+        return DB::table('events')->select('id')->where('visibility', self::TEST);
+    }
+
+    /**
+     * Any {event} in a URL finds a payment test only for a superadmin; for
+     * everyone else the address does not exist.
+     */
+    public function resolveRouteBindingQuery($query, $value, $field = null)
+    {
+        if (Auth::user()?->hasRole('superadmin')) {
+            $query = $query->withoutGlobalScope(self::HIDE_TESTS);
+        }
+
+        return parent::resolveRouteBindingQuery($query, $value, $field);
+    }
+
+    /**
+     * May this visitor open the event's page and buy from it? Public and
+     * unlisted events: anyone with the link. Private: its organizer. A
+     * payment test: superadmins.
+     */
+    public function isOpenTo(?User $user): bool
+    {
+        if ($this->status !== 'published') {
+            return false;
+        }
+
+        return match ($this->visibility) {
+            'public', 'unlisted' => true,
+            self::TEST => (bool) $user?->hasRole('superadmin'),
+            default => $user !== null && $user->id === $this->user_id,
+        };
+    }
 
     protected $fillable = [
         'user_id', 'category_id', 'title', 'slug', 'subtitle', 'description', 'cover_image', 'banner_image', 'gallery',

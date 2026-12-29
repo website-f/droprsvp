@@ -40,6 +40,7 @@ final class EventPayoutStatus
         $all = DB::table('events')
             ->whereIn('user_id', $organizerIds)
             ->whereNull('deleted_at')
+            ->where('visibility', '!=', Event::TEST)
             ->orderByRaw('coalesce(ends_at, starts_at, created_at)')
             ->orderBy('id')
             ->get(['id', 'user_id']);

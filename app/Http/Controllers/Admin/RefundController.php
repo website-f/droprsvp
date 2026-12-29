@@ -47,7 +47,7 @@ class RefundController extends Controller
                 'pending' => RefundRequest::where('status', 'pending')->count(),
                 'approved' => RefundRequest::where('status', 'approved')->count(),
                 'declined' => RefundRequest::where('status', 'declined')->count(),
-                'refunded_total' => round((float) Order::sum('refunded_amount'), 2),
+                'refunded_total' => round((float) Order::exceptTests()->sum('refunded_amount'), 2),
             ],
         ]);
     }

@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -34,6 +35,12 @@ class Order extends Model
         ];
     }
 
+    /** Real sales only: leaves out orders made on a payment test (see Event::TEST). */
+    public function scopeExceptTests(Builder $q): Builder
+    {
+        return $q->whereNotIn($q->qualifyColumn('event_id'), Event::testIds());
+    }
+
     public function getRouteKeyName(): string
     {
         return 'reference';
@@ -46,7 +53,8 @@ class Order extends Model
 
     public function event(): BelongsTo
     {
-        return $this->belongsTo(Event::class);
+        // A payment test's own records still know their event.
+        return $this->belongsTo(Event::class)->withoutGlobalScope(Event::HIDE_TESTS);
     }
 
     public function items(): HasMany

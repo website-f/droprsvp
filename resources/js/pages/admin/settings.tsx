@@ -27,7 +27,8 @@ interface SettingsData {
 const input = 'h-10 w-full rounded-lg border border-input bg-card px-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/20';
 const area = 'w-full rounded-lg border border-input bg-card px-3 py-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/20';
 
-type Tab = 'payments' | 'tax' | 'rates' | 'airwallex' | 'ticketing' | 'organizers' | 'regions' | 'search' | 'general';
+const TAB_KEYS = ['payments', 'tax', 'rates', 'airwallex', 'ticketing', 'organizers', 'regions', 'search', 'general'] as const;
+type Tab = (typeof TAB_KEYS)[number];
 
 function Field({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
     return (
@@ -48,7 +49,13 @@ export default function Settings({ settings, rolePermissions, permissionSections
 }) {
     const flash = usePage().props.flash as { success?: string } | undefined;
     const isSuperadmin = !!usePage().props.auth?.is_superadmin;
-    const [tab, setTab] = useState<Tab>('payments');
+    // ?tab=airwallex opens a tab directly (linked from Payment tests).
+    const { url } = usePage();
+    const [tab, setTab] = useState<Tab>(() => {
+        const wanted = new URLSearchParams(url.split('?')[1] ?? '').get('tab') as Tab;
+
+        return TAB_KEYS.includes(wanted) ? wanted : 'payments';
+    });
     // The role → section permission matrix has its own save endpoint (superadmin only).
     const perms = useForm<{ permissions: { staff: string[] } }>({ permissions: { staff: rolePermissions.staff ?? [] } });
     const togglePerm = (section: string) => {

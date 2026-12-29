@@ -13,6 +13,7 @@ use App\Services\MembershipService;
 use App\Services\Payments\AirwallexGateway;
 use App\Services\Payments\ChipSendGateway;
 use App\Services\Payments\PaymentGateway;
+use App\Services\Payments\PaymentTests;
 use App\Services\PayoutService;
 use App\Services\PromotionService;
 use Illuminate\Http\Request;
@@ -33,6 +34,7 @@ class WebhookController extends Controller
             $order = Order::where('reference', $parsed['reference'])->first();
             if ($order) {
                 $checkout->markPaid($order, $parsed['payment_ref'] ?? null, $parsed['payment'] ?? []);
+                PaymentTests::webhookArrived($order);
             }
         }
 
@@ -53,6 +55,7 @@ class WebhookController extends Controller
             $order = Order::where('reference', $parsed['reference'])->where('gateway', 'airwallex')->first();
             if ($order) {
                 $checkout->markPaid($order, $parsed['payment_ref'] ?? null, $parsed['payment'] ?? []);
+                PaymentTests::webhookArrived($order);
             }
         }
 

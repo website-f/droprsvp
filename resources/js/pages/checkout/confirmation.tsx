@@ -10,6 +10,8 @@ import { region } from '@/lib/routes';
 interface OrderView {
     reference: string; status: string; currency: string; total: number;
     buyer_name?: string; buyer_email?: string;
+    /** An admin's payment test (Admin → Payment tests). */
+    is_test?: boolean;
     event: { title: string; slug: string; when: string | null; venue_name: string | null; is_online: boolean };
     items: Array<{ name: string; quantity: number; line_total: number }>;
     tickets?: Array<{ qr_token: string; attendee_name: string | null; status: string; qr?: string }>;
@@ -124,7 +126,8 @@ export default function CheckoutConfirmation({ order, analytics }: { order: Orde
                     )}
 
                     <div className="mt-8 flex flex-wrap justify-center gap-3">
-                        {auth?.user && <Button asChild><Link href="/my/tickets">My tickets</Link></Button>}
+                        {order.is_test && <Button asChild><Link href="/admin/payment-tests">Back to payment tests</Link></Button>}
+                        {auth?.user && !order.is_test && <Button asChild><Link href="/my/tickets">My tickets</Link></Button>}
                         <Button asChild variant="outline"><Link href={`/${region()}/e/${order.event.slug}/`}>Back to event</Link></Button>
                     </div>
                 </main>

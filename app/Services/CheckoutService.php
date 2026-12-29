@@ -16,6 +16,8 @@ use App\Models\Setting;
 use App\Models\TicketType;
 use App\Models\User;
 use App\Services\Payments\AirwallexGateway;
+use App\Services\Payments\ConfirmsPayments;
+use App\Services\Payments\Gateways;
 use App\Services\Payments\PaymentGateway;
 use App\Support\CountryRates;
 use App\Support\PlatformFee;
@@ -140,7 +142,7 @@ class CheckoutService
             // Fee, tax, currency and gateway follow the event's country
             // (Settings → Country rates); Malaysia is the platform default.
             $rates = CountryRates::forEvent($event);
-            $fees = PlatformFee::on($subtotal, $event->user, $rates['country']);
+            $fees = $this->commission($event, $subtotal, $rates['country']);
             $tax = round($subtotal * $rates['tax_percent'] / 100, 2);
 
             $order = Order::create([
@@ -209,7 +211,7 @@ class CheckoutService
         // the order opened on (the event owner's, custom or global). The
         // commission still does not reach the buyer's total — see start().
         $rates = CountryRates::forEvent($order->event);
-        $fees = PlatformFee::on($taxable, $order->event?->user, $rates['country']);
+        $fees = $this->commission($order->event, $taxable, $rates['country']);
         $tax = round($taxable * $rates['tax_percent'] / 100, 2);
 
         $order->update([
@@ -221,14 +223,38 @@ class CheckoutService
         ]);
     }
 
+    /** The platform's cut of a sale. A payment test is nobody's takings, so it has none. */
+    private function commission(?Event $event, float $base, string $country): float
+    {
+        return $event?->isTest() ? 0.0 : PlatformFee::on($base, $event?->user, $country);
+    }
+
+    /** Ask the order's gateway whether it is paid, and settle it if so. */
+    public function reconcile(Order $order): bool
+    {
+        $gateway = app(Gateways::class)->forOrder($order);
+
+        if (! $gateway instanceof ConfirmsPayments || ! $order->payment_ref || ! $gateway->isPaid($order)) {
+            return false;
+        }
+
+        $settled = $gateway->settlement($order);
+        $this->markPaid($order, $settled['payment_ref'] ?? $order->payment_ref, $settled['payment'] ?? []);
+
+        return true;
+    }
+
     /** Mark an order paid, issue its tickets, and email the buyer. Idempotent + race-safe. */
     public function markPaid(Order $order, ?string $paymentRef = null, array $payment = []): void
     {
         $newlyPaid = DB::transaction(function () use ($order, $paymentRef, $payment): bool {
             /** @var Order $locked */
             $locked = Order::whereKey($order->id)->lockForUpdate()->first();
-            if ($locked->status === 'paid') {
-                return false; // already settled — don't double-issue
+            if (in_array($locked->status, ['paid', 'refunded'], true)) {
+                // Already settled — don't double-issue. Refunded counts too: a
+                // gateway repeats its webhooks, and a late one used to turn a
+                // refunded order back into a paid one with fresh tickets.
+                return false;
             }
 
             $locked->update([

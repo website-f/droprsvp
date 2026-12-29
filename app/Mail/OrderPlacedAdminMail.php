@@ -30,7 +30,7 @@ class OrderPlacedAdminMail extends Mailable
         $event = $this->order->event?->title ?: 'an event';
 
         return new Envelope(
-            subject: 'New order · '.$event.' · '.CountryRates::money((float) $this->order->total, $this->order->currency),
+            subject: ($this->order->event?->isTest() ? 'Payment test · ' : 'New order · ').$event.' · '.CountryRates::money((float) $this->order->total, $this->order->currency),
             // Replying to the notification should reach the buyer, not the robot.
             replyTo: $this->order->buyer_email
                 ? [new Address($this->order->buyer_email, $this->order->buyer_name ?: 'Buyer')]
