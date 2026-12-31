@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
+import { currencySymbol, money } from '@/lib/money';
 import { uploadImageWithToast } from '@/lib/upload';
 import { cn } from '@/lib/utils';
 
@@ -19,12 +20,11 @@ interface PayoutRow {
     requested_at: string | null; paid_at: string | null;
     note: string | null; proof: string | null; created_by: string | null;
 }
-interface OrganizerOption { id: number; name: string; email: string; available: number; clearing: number; outstanding: number; bank: Bank | null }
+interface OrganizerOption { id: number; name: string; email: string; available: number; clearing: number; outstanding: number; bank: Bank | null; currency: string }
 
 const TONE: Record<string, 'default' | 'secondary' | 'outline'> = { paid: 'default', processing: 'outline', pending: 'secondary' };
 const METHODS = ['Bank transfer', 'DuitNow', 'Cash', 'Cheque', 'Other'];
 const field = 'h-10 w-full rounded-lg border border-input bg-card px-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/20';
-const money = (n: number) => `RM ${n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 /** How it was paid, the bank reference, and the slip — shared by both dialogs. */
 function ProofFields({ method, setMethod, note, setNote, proof, setProof, errors }: {
@@ -152,9 +152,9 @@ function RecordPayout({ open, onClose, prefill }: { open: boolean; onClose: () =
                                     {!prefill && <Button type="button" variant="ghost" size="sm" onClick={() => setPicked(null)}>Change</Button>}
                                 </div>
                                 <div className="mt-2 grid grid-cols-3 gap-2 text-xs">
-                                    <div><div className="text-muted-foreground">Ready</div><div className="font-semibold tabular-nums">{money(picked.available)}</div></div>
-                                    <div><div className="text-muted-foreground">Clearing</div><div className="font-semibold tabular-nums">{money(picked.clearing)}</div></div>
-                                    <div><div className="text-muted-foreground">Owed in all</div><div className="font-semibold tabular-nums">{money(picked.outstanding)}</div></div>
+                                    <div><div className="text-muted-foreground">Ready</div><div className="font-semibold tabular-nums">{money(picked.available, picked.currency)}</div></div>
+                                    <div><div className="text-muted-foreground">Clearing</div><div className="font-semibold tabular-nums">{money(picked.clearing, picked.currency)}</div></div>
+                                    <div><div className="text-muted-foreground">Owed in all</div><div className="font-semibold tabular-nums">{money(picked.outstanding, picked.currency)}</div></div>
                                 </div>
                                 <div className="mt-2 text-xs text-muted-foreground">
                                     {picked.bank ? <>Pay to: {picked.bank.name} · {picked.bank.account} · {picked.bank.holder}</> : <span className="text-amber-600 dark:text-amber-400">No bank details on file — ask the organizer for them.</span>}
@@ -176,7 +176,7 @@ function RecordPayout({ open, onClose, prefill }: { open: boolean; onClose: () =
                                                     <span className="block text-xs text-muted-foreground [overflow-wrap:anywhere]">{o.email}</span>
                                                 </span>
                                                 <span className="shrink-0 text-right text-xs">
-                                                    <span className="block font-semibold tabular-nums">{money(o.outstanding)}</span>
+                                                    <span className="block font-semibold tabular-nums">{money(o.outstanding, o.currency)}</span>
                                                     <span className="text-muted-foreground">owed</span>
                                                 </span>
                                             </button>
@@ -191,11 +191,11 @@ function RecordPayout({ open, onClose, prefill }: { open: boolean; onClose: () =
                     {picked && (
                         <>
                             <div className="grid gap-1.5">
-                                <Label htmlFor="payout-amount">Amount (RM)</Label>
+                                <Label htmlFor="payout-amount">Amount ({currencySymbol(picked?.currency)})</Label>
                                 <input id="payout-amount" type="number" min="0.01" step="0.01" inputMode="decimal" className={field} value={amount} onChange={(e) => setAmount(e.target.value)} />
                                 <div className="flex flex-wrap gap-1.5">
-                                    {picked.available > 0 && <button type="button" onClick={() => setAmount(String(picked.available))} className="rounded-full border border-border px-2.5 py-1 text-xs hover:border-foreground/40">Ready: {money(picked.available)}</button>}
-                                    {picked.outstanding > picked.available && <button type="button" onClick={() => setAmount(String(picked.outstanding))} className="rounded-full border border-border px-2.5 py-1 text-xs hover:border-foreground/40">All owed: {money(picked.outstanding)}</button>}
+                                    {picked.available > 0 && <button type="button" onClick={() => setAmount(String(picked.available))} className="rounded-full border border-border px-2.5 py-1 text-xs hover:border-foreground/40">Ready: {money(picked.available, picked.currency)}</button>}
+                                    {picked.outstanding > picked.available && <button type="button" onClick={() => setAmount(String(picked.outstanding))} className="rounded-full border border-border px-2.5 py-1 text-xs hover:border-foreground/40">All owed: {money(picked.outstanding, picked.currency)}</button>}
                                 </div>
                                 {value > picked.available && value <= picked.outstanding && (
                                     <p className="text-xs text-amber-600 dark:text-amber-400">This includes money from events that have not happened yet — a refund after paying would leave you short.</p>
@@ -220,7 +220,7 @@ function RecordPayout({ open, onClose, prefill }: { open: boolean; onClose: () =
                     <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
                     <Button type="button" disabled={!picked || !(value > 0) || busy} onClick={submit}>
                         {busy && <Loader2 className="size-4 animate-spin" />}
-                        {paid ? `Record ${value > 0 ? money(value) : ''} as paid` : 'Create payout'}
+                        {paid ? `Record ${value > 0 ? money(value, picked?.currency) : ''} as paid` : 'Create payout'}
                     </Button>
                 </DialogFooter>
             </DialogContent>
@@ -276,7 +276,7 @@ type Tab = 'awaiting' | 'paid' | 'owed' | 'all';
 
 export default function AdminPayouts({ payouts: page, sendEnabled, prefill = null, tab = 'all', counts, totals, owed = [], filters }: {
     payouts: Paginator & { data: PayoutRow[] }; sendEnabled: boolean; prefill?: OrganizerOption | null;
-    tab?: Tab; counts?: { awaiting: number; paid: number; all: number }; totals?: { awaiting: number; paid: number };
+    tab?: Tab; counts?: { awaiting: number; paid: number; all: number }; totals?: Record<'awaiting' | 'paid', { currency: string; amount: number }[]>;
     owed?: OrganizerOption[]; filters?: { q: string };
 }) {
     const payouts = page.data ?? [];
@@ -291,7 +291,7 @@ export default function AdminPayouts({ payouts: page, sendEnabled, prefill = nul
     const flash = usePage().props.flash as { success?: string } | undefined;
     const errors = usePage().props.errors as Record<string, string> | undefined;
     const confirm = useConfirm();
-    const rm = (p: PayoutRow) => `${p.currency} ${p.amount.toFixed(2)}`;
+    const rm = (p: PayoutRow) => money(p.amount, p.currency);
     const [recording, setRecording] = useState(!!prefill);
     const [marking, setMarking] = useState<PayoutRow | null>(null);
 
@@ -339,12 +339,12 @@ export default function AdminPayouts({ payouts: page, sendEnabled, prefill = nul
                     <div className="mb-4 grid grid-cols-2 gap-3">
                         <button type="button" onClick={() => go('awaiting')} className={cn('rounded-2xl border p-4 text-left shadow-sm transition-colors', tab === 'awaiting' ? 'border-foreground' : 'border-border hover:border-foreground/30')}>
                             <div className="text-xs font-medium uppercase tracking-wide text-amber-600">Not paid yet</div>
-                            <div className="mt-1 text-xl font-bold tabular-nums">{money(totals.awaiting)}</div>
+                            <div className="mt-1 text-xl font-bold tabular-nums">{totals.awaiting.map((t) => money(t.amount, t.currency)).join(' + ')}</div>
                             <div className="text-xs text-muted-foreground">{counts?.awaiting ?? 0} request{counts?.awaiting === 1 ? '' : 's'} waiting</div>
                         </button>
                         <button type="button" onClick={() => go('paid')} className={cn('rounded-2xl border p-4 text-left shadow-sm transition-colors', tab === 'paid' ? 'border-foreground' : 'border-border hover:border-foreground/30')}>
                             <div className="text-xs font-medium uppercase tracking-wide text-emerald-600">Paid</div>
-                            <div className="mt-1 text-xl font-bold tabular-nums">{money(totals.paid)}</div>
+                            <div className="mt-1 text-xl font-bold tabular-nums">{totals.paid.map((t) => money(t.amount, t.currency)).join(' + ')}</div>
                             <div className="text-xs text-muted-foreground">{counts?.paid ?? 0} payout{counts?.paid === 1 ? '' : 's'} done</div>
                         </button>
                     </div>
@@ -381,8 +381,8 @@ export default function AdminPayouts({ payouts: page, sendEnabled, prefill = nul
                                     </div>
                                     <div className="flex items-center gap-4">
                                         <div className="text-right">
-                                            <div className="font-semibold tabular-nums">{money(o.available)}</div>
-                                            <div className="text-xs text-muted-foreground">available{o.clearing > 0 ? ` · ${money(o.clearing)} clearing` : ''}</div>
+                                            <div className="font-semibold tabular-nums">{money(o.available, o.currency)}</div>
+                                            <div className="text-xs text-muted-foreground">available{o.clearing > 0 ? ` · ${money(o.clearing, o.currency)} clearing` : ''}</div>
                                         </div>
                                         <Button asChild size="sm" variant="outline"><Link href={`/admin/payouts?organizer=${o.id}`}>Record a payout</Link></Button>
                                     </div>
@@ -429,7 +429,7 @@ export default function AdminPayouts({ payouts: page, sendEnabled, prefill = nul
                                         {p.status === 'pending' && (
                                             <>
                                                 <Button size="sm" variant="outline" onClick={() => setMarking(p)}>Mark paid manually</Button>
-                                                {sendEnabled && <Button size="sm" disabled={!p.bank} onClick={() => sendChip(p)}><Send className="size-3.5" /> Send via CHIP</Button>}
+                                                {sendEnabled && p.currency === 'MYR' && <Button size="sm" disabled={!p.bank} onClick={() => sendChip(p)}><Send className="size-3.5" /> Send via CHIP</Button>}
                                             </>
                                         )}
                                     </div>

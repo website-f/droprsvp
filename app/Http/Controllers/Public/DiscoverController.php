@@ -69,7 +69,10 @@ class DiscoverController extends Controller
                 ->orWhere('subtitle', 'like', "%{$q}%")
                 ->orWhere('description', 'like', "%{$q}%")
                 ->orWhere('venue_name', 'like', "%{$q}%")))
-            ->when($from && $to, fn ($query) => $query->whereBetween('starts_at', [$from, $to]))
+            // Any of its dates, not only the first: a weekly class is on this weekend too.
+            ->when($from && $to, fn ($query) => $query->where(fn ($w) => $w
+                ->whereBetween('starts_at', [$from, $to])
+                ->orWhereHas('sessions', fn ($s) => $s->whereBetween('starts_at', [$from, $to]))))
             ->notEnded()
             // Boosted (paid) events surface first.
             ->orderByRaw('(boosted_until is not null and boosted_until > ?) desc', [now()])

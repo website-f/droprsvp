@@ -11,7 +11,7 @@
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f8f8fa;border-radius:12px;margin:0 0 6px;">
         <tr><td style="padding:16px 18px;font-size:14px;line-height:1.7;color:#3f3f46;">
             @if ($event->starts_at)
-                <div>🗓&nbsp; {{ $event->starts_at->copy()->setTimezone($event->timezone)->format('D, j M Y · g:i A') }}</div>
+                <div>🗓&nbsp; {{ $event->repeatLabel() ? $event->repeatLabel().', next ' : '' }}{{ $event->displayDate(true) }}</div>
             @endif
             <div>📍&nbsp; {{ $event->is_online ? 'Online event' : ($event->venue_name ?: 'Venue to be confirmed') }}</div>
         </td></tr>

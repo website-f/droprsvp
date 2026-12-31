@@ -13,7 +13,6 @@ interface EventRow { slug: string; title: string; status: string; when: string |
 interface Paginated extends Paginator { data: EventRow[]; prev_page_url: string | null; next_page_url: string | null; current_page: number; last_page: number }
 interface Props { payouts: Payout[]; events: Paginated }
 
-const rm = (n: number) => `RM ${n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 type Tab = 'events' | 'payouts';
 
 export default function HostInvoices({ payouts, events }: Props) {
@@ -95,7 +94,7 @@ export default function HostInvoices({ payouts, events }: Props) {
                                 <li key={p.reference} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card p-4">
                                     <div className="min-w-0">
                                         <div className="flex items-center gap-2">
-                                            <span className="font-semibold tabular-nums">{rm(p.amount)}</span>
+                                            <span className="font-semibold tabular-nums">{money(p.amount, p.currency)}</span>
                                             <Badge variant={p.status === 'paid' ? 'default' : 'secondary'} className="capitalize">{p.status}</Badge>
                                         </div>
                                         <div className="mt-0.5 text-xs text-muted-foreground">{p.reference} · requested {p.requested_at}{p.paid_at ? ` · paid ${p.paid_at}` : ''}</div>

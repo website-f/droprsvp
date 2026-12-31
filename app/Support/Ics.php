@@ -15,8 +15,7 @@ class Ics
     /** A full VCALENDAR document for one event. */
     public static function forEvent(Event $event): string
     {
-        $start = $event->starts_at ? $event->starts_at->copy()->utc() : now()->utc();
-        $end = $event->ends_at ? $event->ends_at->copy()->utc() : $start->copy()->addHours(2);
+        [$start, $end] = self::times($event);
 
         $lines = [
             'BEGIN:VCALENDAR',
@@ -44,8 +43,7 @@ class Ics
     /** A one-click "Add to Google Calendar" URL. */
     public static function googleUrl(Event $event): string
     {
-        $start = $event->starts_at ? $event->starts_at->copy()->utc() : now()->utc();
-        $end = $event->ends_at ? $event->ends_at->copy()->utc() : $start->copy()->addHours(2);
+        [$start, $end] = self::times($event);
 
         return 'https://calendar.google.com/calendar/render?'.http_build_query([
             'action' => 'TEMPLATE',
@@ -54,6 +52,20 @@ class Ics
             'details' => self::description($event),
             'location' => self::location($event),
         ]);
+    }
+
+    /**
+     * The next date of an event on several, not a block from the first to the last.
+     *
+     * @return array{0: CarbonInterface, 1: CarbonInterface}
+     */
+    private static function times(Event $event): array
+    {
+        $next = $event->nextSession();
+        $start = ($event->nextStartsAt() ?? now())->copy()->utc();
+        $end = ($next ? $next->ends_at : $event->ends_at)?->copy()->utc();
+
+        return [$start, $end ?? $start->copy()->addHours(2)];
     }
 
     private static function description(Event $event): string

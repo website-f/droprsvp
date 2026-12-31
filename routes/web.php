@@ -599,6 +599,7 @@ Route::middleware(['auth', 'verified', EnsureAboutYou::class])->group(function (
         // Organizer/vendor applications.
         Route::get('organizers', [AdminOrganizerController::class, 'index'])->name('organizers.index');
         Route::get('organizers/{organizer}', [AdminOrganizerController::class, 'show'])->name('organizers.show');
+        Route::post('organizers/{organizer}/country', [AdminOrganizerController::class, 'country'])->name('organizers.country');
         Route::post('organizers/{organizer}/approve', [AdminOrganizerController::class, 'approve'])->name('organizers.approve');
         Route::post('organizers/{organizer}/reject', [AdminOrganizerController::class, 'reject'])->name('organizers.reject');
 

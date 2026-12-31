@@ -9,6 +9,7 @@ use App\Services\Payments\ChipSendGateway;
 use App\Services\PayoutService;
 use App\Support\Banks;
 use App\Support\Dates;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
@@ -48,8 +49,8 @@ class PayoutController extends Controller
                 'all' => (clone $base)->count(),
             ],
             'totals' => [
-                'awaiting' => round((float) (clone $base)->whereIn('status', ['pending', 'processing'])->sum('amount'), 2),
-                'paid' => round((float) (clone $base)->where('status', 'paid')->sum('amount'), 2),
+                'awaiting' => $this->perCurrency((clone $base)->whereIn('status', ['pending', 'processing'])),
+                'paid' => $this->perCurrency((clone $base)->where('status', 'paid')),
             ],
             // Organizers owed money who haven't requested it (only built for that tab).
             'owed' => $tab === 'owed' ? $this->owedNotRequested($q) : [],
@@ -86,6 +87,21 @@ class PayoutController extends Controller
                     'created_by' => $p->creator?->name,
                 ]),
         ]);
+    }
+
+    /**
+     * Totals by currency, ringgit first (and RM 0.00 when there is nothing).
+     *
+     * @param  Builder<Payout>  $payouts
+     * @return list<array{currency: string, amount: float}>
+     */
+    private function perCurrency(Builder $payouts): array
+    {
+        $sums = $payouts->groupBy('currency')->selectRaw('currency, SUM(amount) as total')->pluck('total', 'currency');
+
+        return collect(['MYR' => 0])->merge($sums)
+            ->map(fn ($total, $currency) => ['currency' => $currency, 'amount' => round((float) $total, 2)])
+            ->filter(fn ($row) => $row['amount'] > 0 || $sums->isEmpty())->values()->all();
     }
 
     /**
@@ -169,6 +185,7 @@ class PayoutController extends Controller
             'id' => $u->id,
             'name' => $u->organizerProfile?->business_name ?: $u->name,
             'email' => $u->email,
+            'currency' => $balance['currency'],
             'available' => $balance['available'],
             'clearing' => $balance['pending_clearance'],
             'outstanding' => $this->payouts->outstanding($u),

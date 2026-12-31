@@ -78,11 +78,15 @@ final class PaymentTests
         }, Regions::enabled());
     }
 
-    /** @return array{key: string, label: string, mode: string} mode: live | sandbox | fake */
-    private static function gatewayLabel(string $gateway, ?string $env): array
+    /** @return array{key: string, label: string, mode: string} mode: live | sandbox | fake | off (not set up: nobody can pay) */
+    private static function gatewayLabel(string $gateway, ?string $env, bool $paid = false): array
     {
         if ($gateway === 'airwallex') {
-            return ['key' => 'airwallex', 'label' => 'Airwallex', 'mode' => $env === 'production' ? 'live' : 'sandbox'];
+            return ['key' => 'airwallex', 'label' => 'Airwallex', 'mode' => match (true) {
+                ! Airwallex::configured() && ! $paid => 'off',
+                $env === 'production' => 'live',
+                default => 'sandbox',
+            }];
         }
 
         // Whether CHIP itself is in test mode depends on its keys, which it
@@ -164,7 +168,7 @@ final class PaymentTests
     /** @return array<string, mixed> */
     private function order(Order $order): array
     {
-        $gateway = self::gatewayLabel((string) ($order->gateway ?: 'chip'), $order->meta['airwallex_env'] ?? Airwallex::activeEnv());
+        $gateway = self::gatewayLabel((string) ($order->gateway ?: 'chip'), $order->meta['airwallex_env'] ?? Airwallex::activeEnv(), $order->payment_ref !== null);
         $webhookAt = $order->meta['webhook_at'] ?? null;
 
         return [

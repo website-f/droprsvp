@@ -190,6 +190,7 @@ export default function OrganizerApply({ application, platforms, countries = [] 
                                         {countries.filter((c) => !c.enabled).map((c) => <option key={c.code} value={c.code}>{c.flag} {c.name}</option>)}
                                     </optgroup>
                                 </select>
+                                <p className="text-xs text-muted-foreground">Your events are listed in this country and sold in its currency. Only we can change it once you’re approved.</p>
                                 {errors.country && <p className="text-xs text-destructive">{errors.country}</p>}
                             </div>
                         )}

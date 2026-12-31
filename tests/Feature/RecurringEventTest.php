@@ -5,6 +5,8 @@ namespace Tests\Feature;
 use App\Models\Event;
 use App\Models\Order;
 use App\Models\User;
+use App\Services\PayoutService;
+use App\Support\Ics;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Str;
@@ -102,6 +104,95 @@ class RecurringEventTest extends TestCase
         $this->actingAs($this->event->user)->get('/host/events')->assertInertia(fn (Assert $page) => $page
             ->where('events.0.repeat', 'Every Sunday')
             ->where('events.0.next_starts_at', Carbon::parse('2026-11-29 20:00', 'Asia/Kuala_Lumpur')->utc()->toIso8601String()));
+    }
+
+    /**
+     * Saved from the builder: every Tuesday at 7pm, no end times. It had no end
+     * at all, so the day after the first Tuesday it said "ended" and stopped
+     * selling, with every other Tuesday still to come.
+     */
+    public function test_dates_without_an_end_time_keep_the_event_open_until_the_last_one(): void
+    {
+        $tz = 'Asia/Kuala_Lumpur';
+        Carbon::setTestNow(Carbon::parse('2026-12-28 10:00', $tz));
+        $host = $this->event->user;
+
+        $this->actingAs($host)->post(route('host.events.store'), [
+            'title' => 'Robot Workshop', 'visibility' => 'public', 'region' => 'en-my', 'timezone' => $tz, 'publish' => true,
+            'ticketTypes' => [['name' => 'Entry', 'kind' => 'paid', 'price' => '50', 'min_per_order' => 1, 'max_per_order' => 5, 'is_active' => true]],
+            'sessions' => [['starts_at' => '2026-12-29T19:00'], ['starts_at' => '2027-01-05T19:00']],
+            'gallery' => [], 'sections' => [],
+        ])->assertSessionHasNoErrors();
+        $event = Event::where('title', 'Robot Workshop')->firstOrFail();
+        $this->assertSame('2027-01-05 23:59', $event->ends_at->setTimezone($tz)->format('Y-m-d H:i'));
+
+        // Two days after the first Tuesday.
+        Carbon::setTestNow(Carbon::parse('2026-12-31 19:00', $tz));
+        $event = $event->fresh();
+        $this->assertFalse($event->hasEnded());
+        $this->assertTrue(Event::published()->notEnded()->whereKey($event->id)->exists(), 'still listed');
+        $this->get('/en-my/e/'.$event->slug.'/')->assertInertia(fn (Assert $page) => $page
+            ->where('event.has_ended', false)->where('event.ended_note', null)
+            ->where('event.repeat', 'Every Tuesday')
+            ->where('event.when', 'Tue, 5 Jan 2027 · 7:00 PM'));
+        $this->post(route('checkout.start', $event), ['items' => [['ticket_type_id' => $event->ticketTypes->first()->id, 'quantity' => 1]]])
+            ->assertSessionMissing('flash_error');
+        $order = Order::where('event_id', $event->id)->firstOrFail();
+
+        // The calendar entry is the next Tuesday, not a block from the first to the last.
+        $this->assertStringContainsString('DTSTART:20270105T110000Z', Ics::forEvent($event));
+        $this->assertStringContainsString('DTEND:20270105T130000Z', Ics::forEvent($event));
+
+        // Nor is the organizer's money released after the first one.
+        $order->update(['status' => 'paid', 'paid_at' => now()]);
+        $this->assertSame(0.0, app(PayoutService::class)->balanceFor($host)['available']);
+
+        Carbon::setTestNow(Carbon::parse('2027-01-06 00:01', $tz));
+        $this->assertTrue($event->fresh()->hasEnded());
+        $this->get('/en-my/e/'.$event->slug.'/')->assertInertia(fn (Assert $page) => $page
+            ->where('event.ended_note', 'It ran every Tuesday, 29 Dec 2026 to 5 Jan 2027.'));
+        $this->assertGreaterThan(0, app(PayoutService::class)->balanceFor($host)['available']);
+    }
+
+    public function test_the_migration_reopens_events_already_saved_without_an_end(): void
+    {
+        $make = function (string $slug, array $sessions, ?string $endsAt) {
+            $e = Event::create(['user_id' => $this->event->user_id, 'title' => $slug, 'slug' => $slug, 'status' => 'published', 'visibility' => 'public', 'timezone' => 'Asia/Kuala_Lumpur', 'starts_at' => $sessions[0][0], 'ends_at' => $endsAt]);
+            foreach ($sessions as [$start, $end]) {
+                $e->sessions()->create(['starts_at' => $start, 'ends_at' => $end]);
+            }
+
+            return $e;
+        };
+        $none = $make('no-ends', [['2026-11-17 11:00:00', null], ['2026-11-24 11:00:00', null]], null);
+        // Only the first date was given an end: the event closed with it.
+        $some = $make('first-only', [['2026-11-17 11:00:00', '2026-11-17 13:00:00'], ['2026-11-24 11:00:00', null]], '2026-11-17 13:00:00');
+        $single = $make('single', [['2026-11-17 11:00:00', null]], null);
+        $before = $this->event->ends_at->toDateTimeString();
+        $this->assertTrue($none->hasEnded() && $some->hasEnded());
+
+        (require database_path('migrations/2026_12_31_090000_end_recurring_events_after_their_last_date.php'))->up();
+
+        $this->assertFalse($none->fresh()->hasEnded());
+        $this->assertFalse($some->fresh()->hasEnded());
+        $this->assertSame('2026-11-24 15:59:59', $some->fresh()->ends_at->toDateTimeString());
+        $this->assertNull($single->fresh()->ends_at);
+        $this->assertSame($before, $this->event->fresh()->ends_at->toDateTimeString(), 'complete dates are left alone');
+    }
+
+    public function test_two_sittings_on_one_day_are_not_a_repeat(): void
+    {
+        $e = Event::create(['user_id' => $this->event->user_id, 'title' => 'Two sittings', 'slug' => 'two-sittings', 'status' => 'published', 'visibility' => 'public', 'timezone' => 'Asia/Kuala_Lumpur']);
+        $e->sessions()->create(['starts_at' => '2026-12-05 03:00:00']);
+        $e->sessions()->create(['starts_at' => '2026-12-05 09:00:00']);
+
+        $this->assertNull($e->fresh()->repeatLabel());
+    }
+
+    public function test_a_date_filter_finds_any_of_its_dates(): void
+    {
+        // This weekend holds the second Sunday, not the first.
+        $this->get('/en-my/all/?date=weekend')->assertInertia(fn (Assert $page) => $page->where('events.data.0.slug', 'student-of-the-universe'));
     }
 
     public function test_a_ticket_can_still_be_cancelled_before_the_next_date(): void

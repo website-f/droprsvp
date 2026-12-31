@@ -144,7 +144,7 @@ export function RegionsSettings({ initial, catalog, areas, events }: {
                         );
                     })}
                 </ul>
-                <p className="mt-3 text-xs text-muted-foreground">Ticket payments are still taken in MYR through CHIP, whichever region an event is in.</p>
+                <p className="mt-3 text-xs text-muted-foreground">Tickets are paid through CHIP in ringgit in Malaysia, and through Airwallex in the local currency everywhere else.</p>
             </div>
         </div>
     );

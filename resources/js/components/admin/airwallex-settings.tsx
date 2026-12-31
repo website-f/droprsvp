@@ -1,5 +1,5 @@
 import { Link, router, useForm } from '@inertiajs/react';
-import { CheckCircle2, Copy, FlaskConical, PlugZap, Rocket } from 'lucide-react';
+import { CheckCircle2, Copy, FlaskConical, PlugZap, Rocket, TriangleAlert } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
@@ -12,7 +12,7 @@ interface EnvForm {
     client_id: string; account_id: string; api_version: string;
     api_key_set: boolean; api_key_hint: string | null; webhook_secret_set: boolean; ready: boolean; webhook_url: string;
 }
-export interface AirwallexForm { enabled: boolean; env: Env; configured: boolean; sandbox: EnvForm; production: EnvForm }
+export interface AirwallexForm { enabled: boolean; env: Env; configured: boolean; problem?: string | null; sandbox: EnvForm; production: EnvForm }
 
 interface EnvInput { client_id: string; account_id: string; api_version: string; api_key: string; webhook_secret: string; clear_api_key: boolean; clear_webhook_secret: boolean }
 
@@ -66,6 +66,12 @@ export function AirwallexSettings({ initial }: { initial: AirwallexForm }) {
 
     return (
         <div className="grid gap-5">
+            {initial.problem && (
+                <div className="flex items-start gap-2.5 rounded-lg bg-amber-100 p-3 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-200">
+                    <TriangleAlert className="mt-0.5 size-4 shrink-0" />
+                    <p><span className="font-medium">Events outside Malaysia can’t take payments yet.</span> {initial.problem} Fix it below, then save.</p>
+                </div>
+            )}
             <div className="grid gap-3 rounded-lg border border-border p-3">
                 <div className="flex items-start justify-between gap-4">
                     <div>
@@ -78,7 +84,7 @@ export function AirwallexSettings({ initial }: { initial: AirwallexForm }) {
                             )}
                         </div>
                         <p className="mt-0.5 text-xs text-muted-foreground">
-                            Malaysia always uses CHIP. With this on, events in other countries are paid by card on Airwallex’s secure page, in that country’s currency.
+                            Malaysia always uses CHIP. Every other country pays by card on Airwallex’s secure page, in its own currency. While this is off, paid tickets there can’t be bought.
                         </p>
                     </div>
                     <Switch checked={data.enabled} onCheckedChange={(v) => setData('enabled', v)} aria-label="Use Airwallex" />

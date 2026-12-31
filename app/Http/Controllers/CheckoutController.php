@@ -8,17 +8,21 @@ use App\Models\EventDailyStat;
 use App\Models\Order;
 use App\Services\CheckoutService;
 use App\Services\GoogleAnalytics;
+use App\Services\Payments\Airwallex;
 use App\Services\Payments\AirwallexGateway;
 use App\Services\Payments\Gateways;
 use App\Services\TableAssignmentService;
 use App\Support\Cities;
+use App\Support\CountryRates;
 use App\Support\CustomFields;
 use App\Support\Edm\Consent;
+use App\Support\PlatformAlert;
 use App\Support\Profile;
 use App\Support\Qr;
 use App\Support\SeoTemplate;
 use App\Support\Tracking;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 
@@ -354,10 +358,21 @@ class CheckoutController extends Controller
         // message (surfaced as a toast by FlashWatcher).
         $gateway = $gateways->forOrder($order);
 
-        // CHIP takes ringgit only. A foreign-currency order meant for CHIP means
-        // Airwallex was switched off after the order opened: say so plainly
-        // rather than charge the wrong currency.
-        if (! $gateway instanceof AirwallexGateway && strtoupper((string) $order->currency) !== 'MYR') {
+        // Abroad means Airwallex, and nothing stands in for it while it is not
+        // set up: say so plainly, and tell the admins a sale is being lost.
+        // (CHIP takes ringgit only, so a foreign-currency order never goes there.)
+        if ($gateway instanceof AirwallexGateway ? ! Airwallex::configured() : strtoupper((string) $order->currency) !== 'MYR') {
+            if (Cache::add('alert.airwallex-off', true, now()->addHours(6))) {
+                PlatformAlert::raise(
+                    type: 'order',
+                    title: 'A buyer outside Malaysia could not pay',
+                    body: trim('“'.$order->event?->title.'” takes payments through Airwallex. '.Airwallex::problem()),
+                    url: '/admin/settings?tab=airwallex',
+                    details: ['Order' => $order->reference, 'Total' => CountryRates::money((float) $order->total, $order->currency)],
+                    level: 'warning',
+                );
+            }
+
             return back()->with('flash_error', 'Online payment isn’t available for this country right now. Please try again later or contact the organizer.');
         }
 

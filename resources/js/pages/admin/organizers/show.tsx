@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { SocialIcon } from '@/components/social-icons';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { SearchableSelect } from '@/components/ui/searchable-select';
 import { prettyUrl, safeHref } from '@/lib/pretty-url';
 
 interface Application {
@@ -27,7 +28,9 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
     );
 }
 
-export default function OrganizerShow({ application: app }: { application: Application }) {
+interface Country { code: string; name: string; flag: string; enabled: boolean }
+
+export default function OrganizerShow({ application: app, countries = [] }: { application: Application; countries?: Country[] }) {
     const [rejecting, setRejecting] = useState(false);
     const [reason, setReason] = useState('');
 
@@ -76,7 +79,17 @@ export default function OrganizerShow({ application: app }: { application: Appli
                     <Field label="Contact person">{app.name}</Field>
                     <Field label="Email on application"><a href={`mailto:${app.email}`} className="inline-flex items-center gap-1.5 break-all hover:underline"><Mail className="size-3.5 shrink-0" /> {app.email}</a></Field>
                     <Field label="Phone">{app.phone ? <a href={`tel:${app.phone}`} className="inline-flex items-center gap-1.5 hover:underline"><Phone className="size-3.5" /> {app.phone}</a> : <span className="text-muted-foreground">—</span>}</Field>
-                    <Field label="Country">{app.country ?? <span className="text-muted-foreground">—</span>}</Field>
+                    <Field label="Country they run events in">
+                        <SearchableSelect
+                            value={app.country ?? ''}
+                            onChange={(country) => country && country !== app.country && router.post(`/admin/organizers/${app.id}/country`, { country }, { preserveScroll: true })}
+                            options={countries.map((c) => ({ value: c.code, label: `${c.flag} ${c.name}`, hint: c.enabled ? undefined : 'No DropRSVP pages yet' }))}
+                            placeholder="Not set"
+                            searchPlaceholder="Type a country"
+                            aria-label="Country they run events in"
+                        />
+                        <p className="mt-1 text-xs text-muted-foreground">The only country they can create events in. It sets the currency and how buyers pay.</p>
+                    </Field>
                     {app.account_email && app.account_email !== app.email && (
                         <Field label="Account email"><a href={`mailto:${app.account_email}`} className="inline-flex items-center gap-1.5 break-all hover:underline"><Mail className="size-3.5 shrink-0" /> {app.account_email}</a></Field>
                     )}

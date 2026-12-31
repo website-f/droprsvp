@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Support\Dates;
 use App\Support\Regions;
+use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
@@ -364,13 +365,16 @@ class Event extends Model
     {
         $sessions = ($this->relationLoaded('sessions') ? $this->sessions : $this->sessions()->get())
             ->filter(fn (EventSession $s) => $s->starts_at)->sortBy('starts_at')->values();
+        $tz = $this->timezone ?: config('app.display_timezone', 'Asia/Kuala_Lumpur');
 
-        if ($sessions->count() < 2) {
+        // By day: a morning and an evening sitting on one date is not a repeat.
+        $local = $sessions->map(fn (EventSession $s) => $s->starts_at->copy()->setTimezone($tz))
+            ->unique(fn ($d) => $d->toDateString())->values();
+
+        if ($local->count() < 2) {
             return null;
         }
 
-        $tz = $this->timezone ?: config('app.display_timezone', 'Asia/Kuala_Lumpur');
-        $local = $sessions->map(fn (EventSession $s) => $s->starts_at->copy()->setTimezone($tz));
         $gaps = $local->slice(1)->values()->map(fn ($d, $i) => (int) round($local[$i]->copy()->startOfDay()->diffInDays($d->copy()->startOfDay())))->unique()->values();
 
         if ($gaps->count() === 1 && in_array($gaps[0], [1, 7, 14], true)) {
@@ -381,11 +385,55 @@ class Event extends Model
             };
         }
 
-        if ($local->every(fn ($d) => $d->day === $local[0]->day)) {
+        if ($gaps->every(fn ($g) => $g >= 28 && $g <= 31) && $local->every(fn ($d) => $d->day === $local[0]->day)) {
             return 'Every month on the '.$local[0]->format('jS');
         }
 
-        return $sessions->count().' dates';
+        return $local->count().' dates';
+    }
+
+    /**
+     * When an event with these dates is over — what goes in ends_at.
+     *
+     * An end time is optional, and MAX(ends_at) skips the blanks: a class every
+     * Tuesday with no end times had no end at all, so it was judged by its
+     * first Tuesday and closed with the rest still to come. With several
+     * dates, one without an end lasts until the end of its own day (the same
+     * rule notEnded() has for a single date). One date with no end stays null.
+     *
+     * @param  iterable<array{starts_at?: mixed, ends_at?: mixed}|EventSession>  $sessions  times in UTC
+     */
+    public static function lastEnd(iterable $sessions, ?string $timezone): ?CarbonInterface
+    {
+        $rows = collect($sessions)->filter(fn ($s) => filled($s['starts_at'] ?? null))->values();
+        $tz = $timezone ?: Dates::tz();
+
+        return $rows
+            ->map(fn ($s) => match (true) {
+                filled($s['ends_at'] ?? null) => CarbonImmutable::parse($s['ends_at'], 'UTC'),
+                $rows->count() > 1 => CarbonImmutable::parse($s['starts_at'], 'UTC')->setTimezone($tz)->endOfDay()->startOfSecond()->utc(),
+                default => null,
+            })
+            ->filter()->sort()->last();
+    }
+
+    /** "It took place on Tue, 5 Jan 2027 · 7:00 PM." or "It ran every Tuesday, 29 Dec 2026 to 5 Jan 2027." — null until it is over. */
+    public function endedNote(): ?string
+    {
+        if (! $this->hasEnded() || ! $this->starts_at) {
+            return null;
+        }
+
+        $repeat = $this->repeatLabel();
+        if ($repeat === null) {
+            return 'It took place on '.$this->displayDate(true).'.';
+        }
+
+        $tz = $this->timezone ?: Dates::tz();
+        $dates = $this->sessions->filter(fn (EventSession $s) => $s->starts_at)->sortBy('starts_at');
+        $day = fn (EventSession $s) => $s->starts_at->copy()->setTimezone($tz)->format('j M Y');
+
+        return 'It ran '.(ctype_digit($repeat[0]) ? 'on '.$repeat : lcfirst($repeat)).', '.$day($dates->first()).' to '.$day($dates->last()).'.';
     }
 
     public function hasEnded(): bool

@@ -20,6 +20,9 @@ use Illuminate\Support\Facades\DB;
  *
  * An event's share is what the organizer is owed from it: paid orders'
  * total − platform fee − refunds, exactly as PayoutService counts it.
+ *
+ * Each currency has its own pot: a payout in ringgit pays for ringgit sales,
+ * never for an event that sold in Singapore dollars.
  */
 final class EventPayoutStatus
 {
@@ -47,14 +50,15 @@ final class EventPayoutStatus
 
         $owed = Order::whereIn('event_id', $all->pluck('id'))
             ->where('status', 'paid')
-            ->groupBy('event_id')
-            ->selectRaw('event_id, sum(total - fees - refunded_amount) as owed')
-            ->pluck('owed', 'event_id');
+            ->groupBy('event_id', 'currency')
+            ->selectRaw('event_id, currency, sum(total - fees - refunded_amount) as owed')
+            ->get()
+            ->groupBy('event_id');
 
         $payouts = Payout::whereIn('user_id', $organizerIds)
             ->whereIn('status', ['paid', 'pending', 'processing'])
-            ->groupBy('user_id', 'status')
-            ->selectRaw('user_id, status, sum(amount) as total')
+            ->groupBy('user_id', 'status', 'currency')
+            ->selectRaw('user_id, status, currency, sum(amount) as total')
             ->get()
             ->groupBy('user_id');
 
@@ -62,22 +66,29 @@ final class EventPayoutStatus
 
         foreach ($all->groupBy('user_id') as $userId => $organizerEvents) {
             $rows = $payouts->get($userId, collect());
-            $paidLeft = (float) $rows->where('status', 'paid')->sum('total');
-            $requestedLeft = (float) $rows->whereIn('status', ['pending', 'processing'])->sum('total');
+            $sum = fn (Collection $of) => $of->groupBy('currency')->map(fn ($r) => (float) $r->sum('total'))->all();
+            $paidLeft = $sum($rows->where('status', 'paid'));
+            $requestedLeft = $sum($rows->whereIn('status', ['pending', 'processing']));
 
             foreach ($organizerEvents as $e) {
-                $due = round(max(0.0, (float) ($owed[$e->id] ?? 0)), 2);
+                $due = $fromPaid = $fromRequested = 0.0;
+
+                foreach ($owed->get($e->id, []) as $line) {
+                    $share = round(max(0.0, (float) $line->owed), 2);
+                    $paid = min($share, $paidLeft[$line->currency] ?? 0.0);
+                    $requested = min($share - $paid, $requestedLeft[$line->currency] ?? 0.0);
+                    $paidLeft[$line->currency] = ($paidLeft[$line->currency] ?? 0.0) - $paid;
+                    $requestedLeft[$line->currency] = ($requestedLeft[$line->currency] ?? 0.0) - $requested;
+                    $due += $share;
+                    $fromPaid += $paid;
+                    $fromRequested += $requested;
+                }
 
                 if ($due <= 0) {
                     $out[$e->id] = ['owed' => 0.0, 'paid' => 0.0, 'status' => 'none'];
 
                     continue;
                 }
-
-                $fromPaid = min($due, $paidLeft);
-                $paidLeft -= $fromPaid;
-                $fromRequested = min($due - $fromPaid, $requestedLeft);
-                $requestedLeft -= $fromRequested;
 
                 $status = match (true) {
                     $fromPaid >= $due - 0.005 => 'paid',
@@ -86,7 +97,7 @@ final class EventPayoutStatus
                     default => 'unpaid',
                 };
 
-                $out[$e->id] = ['owed' => $due, 'paid' => round($fromPaid, 2), 'status' => $status];
+                $out[$e->id] = ['owed' => round($due, 2), 'paid' => round($fromPaid, 2), 'status' => $status];
             }
         }
 

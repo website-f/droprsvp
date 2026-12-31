@@ -135,9 +135,69 @@ class RegionsTest extends TestCase
         $this->assertStringContainsString('<link rel="canonical" href="'.$this->abs('/en-my/contact/').'"', $html);
     }
 
-    public function test_an_organizer_puts_an_event_in_a_region_and_it_keeps_that_regions_time(): void
+    /** An organizer who registered to run events in this country. */
+    private function organizerIn(string $country): User
     {
         $host = $this->organizer();
+        $host->organizerProfile()->create(['status' => 'approved', 'country' => $country, 'business_name' => 'BoardLah '.$country]);
+
+        return $host;
+    }
+
+    private function draft(string $title, array $overrides = []): array
+    {
+        return $overrides + [
+            'title' => $title, 'visibility' => 'public', 'timezone' => 'Asia/Kuala_Lumpur',
+            'ticketTypes' => [['name' => 'Entry', 'kind' => 'free', 'price' => '0', 'min_per_order' => 1, 'max_per_order' => 5, 'is_active' => true]],
+            'sessions' => [], 'gallery' => [], 'sections' => [],
+        ];
+    }
+
+    public function test_an_organizer_creates_events_only_in_the_country_they_registered_in(): void
+    {
+        $malaysian = $this->organizerIn('MY');
+        $singaporean = $this->organizerIn('SG');
+
+        $this->actingAs($malaysian)->get(route('host.events.create'))->assertInertia(fn (Assert $p) => $p->count('regions', 1)->where('regions.0.code', 'en-my'));
+        $this->actingAs($singaporean)->get(route('host.events.create'))->assertInertia(fn (Assert $p) => $p->count('regions', 1)->where('regions.0.code', 'en-sg'));
+
+        // Not only hidden in the form.
+        $this->actingAs($malaysian)->post(route('host.events.store'), $this->draft('Sneaky', ['region' => 'en-sg']))->assertSessionHasErrors('region');
+        // Nor does a computer on Singapore time move it there.
+        $this->actingAs($malaysian)->post(route('host.events.store'), $this->draft('KL Night', ['timezone' => 'Asia/Singapore']))->assertSessionHasNoErrors();
+        $event = Event::where('title', 'KL Night')->firstOrFail();
+        $this->assertSame(['en-my', 'Asia/Kuala_Lumpur'], [$event->region, $event->timezone]);
+
+        // A superadmin can use every region, and can move the organizer's event…
+        Role::findOrCreate('superadmin', 'web');
+        $admin = User::factory()->create();
+        $admin->assignRole('superadmin');
+        $this->actingAs($admin)->get(route('host.events.create'))->assertInertia(fn (Assert $p) => $p->count('regions', count(Regions::enabled())));
+        $this->actingAs($admin)->put(route('host.events.update', $event), $this->draft('KL Night', ['region' => 'en-sg']))->assertSessionHasNoErrors();
+        $this->assertSame('en-sg', $event->fresh()->region);
+        // …which its organizer can then still edit there.
+        $this->actingAs($malaysian)->put(route('host.events.update', $event), $this->draft('SG Night', ['region' => 'en-sg', 'timezone' => 'Asia/Singapore']))->assertSessionHasNoErrors();
+        $this->assertSame('en-sg', $event->fresh()->region);
+    }
+
+    public function test_an_admin_changes_an_organizers_country(): void
+    {
+        $host = $this->organizerIn('MY');
+        $this->actingAs($host)->post('/admin/organizers/'.$host->organizerProfile->id.'/country', ['country' => 'SG'])->assertForbidden();
+
+        Role::findOrCreate('superadmin', 'web');
+        $admin = User::factory()->create();
+        $admin->assignRole('superadmin');
+        $this->actingAs($admin)->get('/admin/organizers/'.$host->organizerProfile->id)->assertInertia(fn (Assert $p) => $p->where('application.country', 'MY')->has('countries.0.code'));
+        $this->actingAs($admin)->post('/admin/organizers/'.$host->organizerProfile->id.'/country', ['country' => 'XX'])->assertSessionHasErrors('country');
+        $this->actingAs($admin)->post('/admin/organizers/'.$host->organizerProfile->id.'/country', ['country' => 'SG'])->assertSessionHasNoErrors();
+
+        $this->actingAs($host->fresh())->get(route('host.events.create'))->assertInertia(fn (Assert $p) => $p->count('regions', 1)->where('regions.0.code', 'en-sg'));
+    }
+
+    public function test_an_organizer_puts_an_event_in_a_region_and_it_keeps_that_regions_time(): void
+    {
+        $host = $this->organizerIn('SG');
 
         $this->actingAs($host)->post(route('host.events.store'), [
             'title' => 'Marina Bay Trivia', 'visibility' => 'public', 'region' => 'en-sg',
@@ -161,7 +221,7 @@ class RegionsTest extends TestCase
         // The form suggests their last region next time.
         $this->actingAs($host)->get(route('host.events.create'))->assertInertia(fn (Assert $page) => $page
             ->where('suggestedRegion', 'en-sg')
-            ->where('regions.0.code', 'en-my'));
+            ->where('regions.0.code', 'en-sg'));
     }
 
     public function test_an_edit_keeps_the_events_region(): void

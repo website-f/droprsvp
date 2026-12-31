@@ -99,6 +99,30 @@ final class Airwallex
         return self::stored()['enabled'] && self::ready();
     }
 
+    /**
+     * Why events outside Malaysia can't take payments, in words for the admin —
+     * null when they can.
+     */
+    public static function problem(): ?string
+    {
+        if (self::configured()) {
+            return null;
+        }
+
+        $env = ucfirst(self::activeEnv());
+        $c = self::config();
+        $missing = array_keys(array_filter([
+            'account ID' => $c['account_id'] === '',
+            'client ID' => $c['client_id'] === '',
+            'API key' => $c['api_key'] === '',
+        ]));
+
+        return implode(' ', array_filter([
+            $missing ? $env.' is in use, but its '.collect($missing)->join(', ', ' and ').(count($missing) === 1 ? ' is' : ' are').' missing.' : null,
+            self::stored()['enabled'] ? null : 'The Airwallex switch is off.',
+        ]));
+    }
+
     public static function baseUrl(?string $env = null): string
     {
         return self::BASE[self::config($env)['env']];
@@ -163,6 +187,7 @@ final class Airwallex
             'enabled' => $s['enabled'],
             'env' => $s['env'],
             'configured' => self::configured(),
+            'problem' => self::problem(),
             'sandbox' => $sets['sandbox'],
             'production' => $sets['production'],
         ];

@@ -118,7 +118,7 @@ class PlatformFee
      * Structured descriptor for the frontend. With an organizer it describes the
      * rate that applies to THEM (and flags whether it's a custom one).
      *
-     * @return array{percent:float,flat:float,label:string,custom:bool,min_ticket_price:float}
+     * @return array{percent:float,flat:float,label:string,custom:bool,min_ticket_price:float,currency:string,payments_ready:bool}
      */
     public static function toArray(?User $organizer = null, ?string $country = null): array
     {
@@ -131,6 +131,8 @@ class PlatformFee
             // below the commission it will carry.
             'min_ticket_price' => self::minimumTicketPrice($organizer, $country),
             'currency' => $country ? CountryRates::for($country)['currency'] : 'MYR',
+            // False while the country's gateway is not set up: paid tickets can't be bought there yet.
+            'payments_ready' => ! $country || CountryRates::paymentsReady($country),
         ];
     }
 }

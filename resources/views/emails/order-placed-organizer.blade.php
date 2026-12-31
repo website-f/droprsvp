@@ -15,7 +15,7 @@
 
     <p style="margin:0 0 16px;font-size:15px;line-height:1.7;color:#3f3f46;">
         {{ $order->buyer_name ?: 'Someone' }} just booked
-        {{ $tickets === 1 ? 'a ticket' : $tickets.' tickets' }}@if ($event?->starts_at) for {{ $event->starts_at->setTimezone($event->timezone)->format('D, j M Y') }}@endif.
+        {{ $tickets === 1 ? 'a ticket' : $tickets.' tickets' }}@if ($event?->starts_at) for {{ $event->displayDate() }}@endif.
     </p>
 
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="font-size:14px;line-height:1.8;color:#3f3f46;">

@@ -126,7 +126,6 @@ class SettingsController extends Controller
             "{$p}.tax_percent" => ['nullable', 'numeric', 'min:0', 'max:100'],
             "{$p}.tax_label" => ['nullable', 'string', 'max:20'],
             "{$p}.currency" => ['nullable', 'string', 'size:3', 'alpha'],
-            "{$p}.gateway" => ['nullable', 'in:auto,chip,airwallex'],
         ];
 
         $data = $request->validate([
@@ -140,9 +139,6 @@ class SettingsController extends Controller
         $unknown = array_diff(array_map('strtoupper', array_keys($data['countries'] ?? [])), array_keys(RegionCatalog::COUNTRIES));
         if ($unknown) {
             throw ValidationException::withMessages(['countries' => 'Unknown country: '.implode(', ', $unknown).'.']);
-        }
-        if (isset(($data['countries'] ?? [])[CountryRates::HOME]['gateway']) && $data['countries'][CountryRates::HOME]['gateway'] === 'airwallex') {
-            throw ValidationException::withMessages(['countries' => 'Malaysia always pays through CHIP.']);
         }
 
         CountryRates::save($data);
@@ -178,13 +174,11 @@ class SettingsController extends Controller
         CountryRates::forget();
 
         $env = Airwallex::activeEnv();
-        if ($request->boolean('enabled') && ! Airwallex::configured()) {
-            return back()->with('flash_warning', 'Saved, but Airwallex stays off until the '.$env.' client ID, API key and account ID are all filled in.');
+        if ($problem = Airwallex::problem()) {
+            return back()->with('flash_warning', 'Saved, but events outside Malaysia can’t take payments yet. '.$problem);
         }
 
-        return back()->with('flash_success', Airwallex::configured()
-            ? 'Airwallex saved — events outside Malaysia now pay through Airwallex '.strtoupper($env).($env === 'sandbox' ? ' (test cards only, no real money).' : ' (live payments).')
-            : 'Airwallex settings saved.');
+        return back()->with('flash_success', 'Airwallex saved — events outside Malaysia now pay through Airwallex '.strtoupper($env).($env === 'sandbox' ? ' (test cards only, no real money).' : ' (live payments).'));
     }
 
     /** Sign in to Airwallex with the saved keys, to check them. */

@@ -15,7 +15,7 @@ export interface EventStatement {
 
 export interface OrganizerStatement {
     id: number; name: string; email: string; events: number;
-    earned: number; paid_out: number; requested: number; available: number; clearing: number; owed: number;
+    currency: string; earned: number; paid_out: number; requested: number; available: number; clearing: number; owed: number;
     fee: FeeRate;
     payouts: { reference: string; amount: number; status: string; method: string | null; requested_on: string | null; paid_on: string | null }[];
 }
@@ -131,25 +131,25 @@ export function MoneyStatement({ event, organizer, currency }: { event: EventSta
                         </div>
 
                         <div className="mt-3">
-                            <Line label="Earned" hint="Every event's organizer share, after refunds and fees" amount={organizer.earned} />
-                            <Line sign="−" label="Already paid out" amount={organizer.paid_out} muted={organizer.paid_out === 0} />
-                            <Line sign="=" label="Still owed to the organizer" amount={organizer.owed} strong />
+                            <Line label="Earned" hint="Every event's organizer share, after refunds and fees" amount={organizer.earned} currency={organizer.currency} />
+                            <Line sign="−" label="Already paid out" amount={organizer.paid_out} muted={organizer.paid_out === 0} currency={organizer.currency} />
+                            <Line sign="=" label="Still owed to the organizer" amount={organizer.owed} strong currency={organizer.currency} />
                         </div>
 
                         <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
                             <div className="rounded-xl border border-border p-3">
                                 <div className="text-xs text-muted-foreground">Requested, to pay</div>
-                                <div className="mt-1 font-semibold tabular-nums">{money(organizer.requested)}</div>
+                                <div className="mt-1 font-semibold tabular-nums">{money(organizer.requested, organizer.currency)}</div>
                                 <div className="text-[11px] text-muted-foreground">Waiting on you</div>
                             </div>
                             <div className="rounded-xl border border-border p-3">
                                 <div className="text-xs text-muted-foreground">Ready to request</div>
-                                <div className="mt-1 font-semibold tabular-nums">{money(organizer.available)}</div>
+                                <div className="mt-1 font-semibold tabular-nums">{money(organizer.available, organizer.currency)}</div>
                                 <div className="text-[11px] text-muted-foreground">Events have ended</div>
                             </div>
                             <div className="rounded-xl border border-border p-3">
                                 <div className="text-xs text-muted-foreground">Still clearing</div>
-                                <div className="mt-1 font-semibold tabular-nums">{money(organizer.clearing)}</div>
+                                <div className="mt-1 font-semibold tabular-nums">{money(organizer.clearing, organizer.currency)}</div>
                                 <div className="text-[11px] text-muted-foreground">Released when events end</div>
                             </div>
                         </div>
@@ -170,7 +170,7 @@ export function MoneyStatement({ event, organizer, currency }: { event: EventSta
                                             </div>
                                             <div className="flex shrink-0 items-center gap-2">
                                                 <span className={cn('rounded-full px-2 py-0.5 text-[11px] font-medium capitalize', STATUS[p.status] ?? 'bg-muted text-muted-foreground')}>{p.status}</span>
-                                                <span className="tabular-nums">{money(p.amount)}</span>
+                                                <span className="tabular-nums">{money(p.amount, organizer.currency)}</span>
                                             </div>
                                         </li>
                                     ))}

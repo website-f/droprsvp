@@ -2,15 +2,15 @@ import { Head, Link } from '@inertiajs/react';
 import { Banknote, CircleDollarSign, Clock, Landmark, TrendingUp, Wallet } from 'lucide-react';
 import { ResponsiveTable } from '@/components/responsive-table';
 import { Button } from '@/components/ui/button';
+import { money } from '@/lib/money';
 
 interface Balance {
+    currency: string; other?: Record<string, number>;
     gross: number; fee_label: string;
     net: number; withdrawn: number; available: number; pending_clearance: number;
 }
-interface EventRow { slug: string; title: string; status: string; sold: number; gross: number; fee: number; net: number }
+interface EventRow { slug: string; title: string; status: string; sold: number; gross: number; fee: number; net: number; currency: string }
 interface Props { balance: Balance; feeLabel: string; events: EventRow[] }
-
-const rm = (n: number) => `RM ${n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 function Stat({ icon: Icon, label, value, tint, hint }: { icon: typeof Wallet; label: string; value: string; tint: string; hint?: string }) {
     return (
@@ -24,6 +24,11 @@ function Stat({ icon: Icon, label, value, tint, hint }: { icon: typeof Wallet; l
 }
 
 export default function HostFinance({ balance, feeLabel, events }: Props) {
+    const inBalance = (n: number) => money(n, balance.currency);
+    // The figures up top are one currency; the table shows each event in its own.
+    const counted = events.filter((e) => e.currency === balance.currency);
+    const other = Object.entries(balance.other ?? {});
+
     return (
         <>
             <Head title="Finance" />
@@ -37,13 +42,15 @@ export default function HostFinance({ balance, feeLabel, events }: Props) {
                 </div>
 
                 <div className="grid grid-cols-2 gap-4 lg:grid-cols-3">
-                    <Stat icon={TrendingUp} label="Ticket sales" value={rm(events.reduce((s, e) => s + e.gross, 0))} tint="#6c63ff" hint="What buyers paid, after refunds" />
-                    <Stat icon={CircleDollarSign} label="Platform fee" value={rm(events.reduce((s, e) => s + e.fee, 0))} tint="#ff6584" hint="Deducted from your ticket sales" />
-                    <Stat icon={Wallet} label="Net earnings" value={rm(balance.net)} tint="#22c55e" hint="Ticket sales minus the platform fee" />
-                    <Stat icon={Banknote} label="Available to withdraw" value={rm(balance.available)} tint="#2ec4b6" />
-                    <Stat icon={Clock} label="Held until events end" value={rm(balance.pending_clearance)} tint="#f5a524" hint="Clears once those events have taken place" />
-                    <Stat icon={Landmark} label="Paid out / requested" value={rm(balance.withdrawn)} tint="#3b82f6" />
+                    <Stat icon={TrendingUp} label="Ticket sales" value={inBalance(counted.reduce((s, e) => s + e.gross, 0))} tint="#6c63ff" hint="What buyers paid, after refunds" />
+                    <Stat icon={CircleDollarSign} label="Platform fee" value={inBalance(counted.reduce((s, e) => s + e.fee, 0))} tint="#ff6584" hint="Deducted from your ticket sales" />
+                    <Stat icon={Wallet} label="Net earnings" value={inBalance(balance.net)} tint="#22c55e" hint="Ticket sales minus the platform fee" />
+                    <Stat icon={Banknote} label="Available to withdraw" value={inBalance(balance.available)} tint="#2ec4b6" />
+                    <Stat icon={Clock} label="Held until events end" value={inBalance(balance.pending_clearance)} tint="#f5a524" hint="Clears once those events have taken place" />
+                    <Stat icon={Landmark} label="Paid out / requested" value={inBalance(balance.withdrawn)} tint="#3b82f6" />
                 </div>
+
+                {other.length > 0 && <p className="mt-3 text-sm text-muted-foreground">You also have {other.map(([c, n]) => money(n, c)).join(' and ')} from sales in another currency. It is paid out separately.</p>}
 
                 <div className="mt-8">
                     <h2 className="mb-3 text-sm font-semibold">Revenue by event</h2>
@@ -70,9 +77,9 @@ export default function HostFinance({ balance, feeLabel, events }: Props) {
                                                 <div className="text-xs capitalize text-muted-foreground">{e.status}</div>
                                             </td>
                                             <td className="px-4 py-3 text-right tabular-nums">{e.sold.toLocaleString()}</td>
-                                            <td className="px-4 py-3 text-right tabular-nums">{rm(e.gross)}</td>
-                                            <td className="px-4 py-3 text-right tabular-nums text-muted-foreground">− {rm(e.fee)}</td>
-                                            <td className="px-4 py-3 text-right font-semibold tabular-nums">{rm(e.net)}</td>
+                                            <td className="px-4 py-3 text-right tabular-nums">{money(e.gross, e.currency)}</td>
+                                            <td className="px-4 py-3 text-right tabular-nums text-muted-foreground">− {money(e.fee, e.currency)}</td>
+                                            <td className="px-4 py-3 text-right font-semibold tabular-nums">{money(e.net, e.currency)}</td>
                                             <td className="px-4 py-3 text-right">
                                                 <Link href={`/host/invoices/events/${e.slug}`} className="text-xs font-medium text-muted-foreground hover:text-foreground">Invoices →</Link>
                                             </td>

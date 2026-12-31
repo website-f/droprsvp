@@ -1,29 +1,24 @@
-import { useForm } from '@inertiajs/react';
+import { Link, useForm } from '@inertiajs/react';
 import { Globe, Plus, Search, Trash2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import type { CatalogCountry } from '@/components/admin/regions-settings';
-import { AppSelect } from '@/components/ui/app-select';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { currencySymbol } from '@/lib/money';
 import { cn } from '@/lib/utils';
 
 /** One layer of rates. Blank = inherit from the layer below. */
-export interface Rate { fee_percent?: string | number; fee_flat?: string | number; tax_percent?: string | number; tax_label?: string; currency?: string; gateway?: string }
+export interface Rate { fee_percent?: string | number; fee_flat?: string | number; tax_percent?: string | number; tax_label?: string; currency?: string }
 interface Defaults { fee_percent: number | string; fee_flat: number | string; tax_percent: number | string; tax_label: string }
 
 const input = 'h-9 w-full rounded-lg border border-input bg-card px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/20';
-const GATEWAYS = [
-    { value: 'auto', label: 'Automatic' },
-    { value: 'airwallex', label: 'Airwallex' },
-    { value: 'chip', label: 'CHIP (ringgit only)' },
-];
 
 const str = (v: unknown) => (v === undefined || v === null ? '' : String(v));
 
 /**
  * The editor for one layer of rates: platform fee (% or flat), tax and its
- * label, currency, and gateway. Placeholders show what applies when blank.
+ * label, and currency. Placeholders show what applies when blank. The gateway
+ * is not a choice: CHIP in Malaysia, Airwallex everywhere else.
  */
 function RateFields({ value, onChange, inherit, country }: { value: Rate; onChange: (v: Rate) => void; inherit: Defaults & { currency: string }; country?: CatalogCountry }) {
     const set = (k: keyof Rate, v: string) => onChange({ ...value, [k]: v });
@@ -48,9 +43,7 @@ function RateFields({ value, onChange, inherit, country }: { value: Rate; onChan
                 <input className={`${input} uppercase`} maxLength={3} disabled={malaysia} value={str(value.currency)} placeholder={inherit.currency} onChange={(e) => set('currency', e.target.value.toUpperCase())} />
             </label>
             <div className="grid gap-1 text-xs text-muted-foreground">Gateway
-                {malaysia
-                    ? <div className="flex h-9 items-center rounded-lg border border-border px-2.5 text-sm text-muted-foreground">CHIP</div>
-                    : <AppSelect value={str(value.gateway) || 'auto'} onChange={(v) => set('gateway', v === 'auto' ? '' : v)} options={GATEWAYS} className="h-9 text-sm" />}
+                <div className="flex h-9 items-center rounded-lg border border-border px-2.5 text-sm text-muted-foreground">{malaysia ? 'CHIP' : 'Airwallex'}</div>
             </div>
         </div>
     );
@@ -82,13 +75,13 @@ export function CountryRatesSettings({ initial, catalog, defaults, airwallexOn }
     const [bulk, setBulk] = useState<Rate | null>(null);
 
     // What a country inherits when a field is blank: the foreign layer, then the defaults.
-    const localCurrency = (code: string) => (airwallexOn && code !== 'MY' ? byCode[code]?.currency ?? 'MYR' : 'MYR');
+    const localCurrency = (code: string) => (code !== 'MY' ? byCode[code]?.currency ?? 'USD' : 'MYR');
     const inheritFor = (code?: string) => ({
         fee_percent: str(data.foreign.fee_percent) || str(defaults.fee_percent),
         fee_flat: str(data.foreign.fee_flat) || str(defaults.fee_flat),
         tax_percent: str(data.foreign.tax_percent) || str(defaults.tax_percent),
         tax_label: str(data.foreign.tax_label) || defaults.tax_label,
-        currency: code ? (str(data.foreign.currency) || localCurrency(code)) : (airwallexOn ? 'Local' : 'MYR'),
+        currency: code ? (str(data.foreign.currency) || localCurrency(code)) : 'Local',
     });
 
     const codes = Object.keys(data.countries).sort((a, b) => (byCode[a]?.name ?? a).localeCompare(byCode[b]?.name ?? b));
@@ -138,7 +131,7 @@ export function CountryRatesSettings({ initial, catalog, defaults, airwallexOn }
             </p>
             {!airwallexOn && (
                 <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs">
-                    Airwallex isn’t set up yet, so every country pays through CHIP in ringgit. Once it’s on (Airwallex tab), countries outside Malaysia are charged in their own currency.
+                    Airwallex isn’t set up yet, so nobody can buy paid tickets outside Malaysia. <Link href="/admin/settings?tab=airwallex" className="font-medium underline underline-offset-4">Open Airwallex settings</Link>
                 </p>
             )}
             {errorList.length > 0 && <div className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">{[...new Set(errorList)].map((e) => <p key={e}>{e}</p>)}</div>}
@@ -146,7 +139,7 @@ export function CountryRatesSettings({ initial, catalog, defaults, airwallexOn }
             <div className="rounded-xl border border-border p-4">
                 <div className="mb-3 flex items-center gap-2 text-sm font-semibold"><Globe className="size-4" /> All other countries</div>
                 <RateFields value={data.foreign} onChange={(v) => setData('foreign', v)}
-                    inherit={{ ...defaults, currency: airwallexOn ? 'Local' : 'MYR' }} />
+                    inherit={{ ...defaults, currency: 'Local' }} />
                 <p className="mt-2 text-xs text-muted-foreground">Everywhere outside Malaysia, unless a country has rates of its own below. Leave the currency blank to charge each country in its own.</p>
             </div>
 

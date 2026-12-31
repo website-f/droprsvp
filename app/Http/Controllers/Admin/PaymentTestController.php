@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Event;
 use App\Models\Order;
 use App\Services\CheckoutService;
+use App\Services\Payments\Airwallex;
 use App\Services\Payments\Gateways;
 use App\Services\Payments\PaymentTests;
 use App\Support\CountryRates;
@@ -29,6 +30,8 @@ class PaymentTestController extends Controller
             'tests' => fn () => $this->tests->all(),
             'places' => fn () => PaymentTests::places(),
             'history' => fn () => PaymentTests::history(),
+            // Why countries outside Malaysia can't be paid yet (null when they can).
+            'airwallexProblem' => fn () => Airwallex::problem(),
         ]);
     }
 

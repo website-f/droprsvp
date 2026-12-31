@@ -32,7 +32,7 @@ class TicketController extends Controller
                 'event' => $event ? [
                     'title' => $event->title,
                     'slug' => $event->slug,
-                    'when' => $event->starts_at?->setTimezone($event->timezone)->format('D, j M Y · g:i A'),
+                    'when' => $event->displayDate(true),
                     'venue_name' => $event->venue_name,
                     'is_online' => $event->is_online,
                     'google_url' => $event->status === 'published' ? Ics::googleUrl($event) : null,

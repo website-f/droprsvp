@@ -215,7 +215,7 @@ const emptyDiscount = (): DiscountRow => ({
 
 const emptyTicket = (): TicketRow => ({ name: '', description: '', kind: 'paid', price: '0', compare_at_price: '', group_min: '', group_price: '', quantity: '', min_per_order: '1', max_per_order: '10', sales_start: '', sales_end: '', is_active: true });
 
-interface PlatformFeeInfo { percent: number; flat: number; label: string; custom: boolean; min_ticket_price: number; currency?: string }
+interface PlatformFeeInfo { percent: number; flat: number; label: string; custom: boolean; min_ticket_price: number; currency?: string; payments_ready?: boolean }
 
 export default function EventForm({ event, categories, cities = [], seatTemplates = [], ticketingModes = { general: true, reserved: true, tables: true }, isSuperadmin = false, platformFee: accountFee, feesByRegion = {}, regions = [], suggestedRegion = null }: { event: EventProp | null; categories: Category[]; cities?: City[]; seatTemplates?: SeatTemplate[]; ticketingModes?: TicketingModes; isSuperadmin?: boolean; platformFee?: PlatformFeeInfo; feesByRegion?: Record<string, PlatformFeeInfo>; regions?: RegionOption[]; suggestedRegion?: string | null }) {
     const isEdit = !!event;
@@ -282,6 +282,7 @@ export default function EventForm({ event, categories, cities = [], seatTemplate
     // The fee and currency where this event happens (Settings → Country rates).
     const platformFee = (data.region ? feesByRegion[data.region] : undefined) ?? accountFee;
     const cur = currencySymbol(platformFee?.currency);
+    const regionName = regions.find((r) => r.code === data.region)?.name ?? '';
     const citiesFor = (state: string) => (state ? cities.filter((c) => c.state === state) : []);
     const [stateValue, setStateValue] = useState(
         () => cities.find((c) => c.name === (event?.city ?? ''))?.state ?? '',
@@ -452,7 +453,26 @@ return;
     };
 
     const patchSession = (i: number, key: keyof SessionRow, val: string) =>
-        setData('sessions', data.sessions.map((s, idx) => (idx === i ? { ...s, [key]: val } : s)));
+        setData('sessions', data.sessions.map((s, idx) => {
+            if (idx !== i) {
+                return s;
+            }
+
+            const start = key === 'starts_at' ? splitLocal(val) : null;
+
+            // Moving the start to a later day than the end brings the end along,
+            // at its own time (the next morning if that is before the start). It
+            // used to stay behind, on a day before the event began.
+            if (start && s.ends_at && s.ends_at.slice(0, 10) < val.slice(0, 10)) {
+                const endTime = s.ends_at.slice(11);
+                const endDay = new Date(start.date);
+                endDay.setUTCDate(endDay.getUTCDate() + (endTime > start.time ? 0 : 1));
+
+                return { ...s, starts_at: val, ends_at: `${ymd(endDay)}T${endTime}` };
+            }
+
+            return { ...s, [key]: val };
+        }));
     const patchTicket = (i: number, key: keyof TicketRow, val: string | boolean) =>
         setData('ticketTypes', data.ticketTypes.map((t, idx) => (idx === i ? { ...t, [key]: val } : t)));
 
@@ -690,8 +710,12 @@ form.post('/host/events', options);
                     <h2 className="mb-4 text-sm font-semibold uppercase tracking-wide text-muted-foreground">Location</h2>
                     {regions.length > 0 && (
                         <div className="mb-4 grid gap-1.5">
-                            <Label htmlFor="region">Region</Label>
-                            <SearchableSelect
+                            <Label htmlFor="region">Country</Label>
+                            {/* An organizer runs events in the country they registered in,
+                                so there is nothing to choose; admins can pick any. */}
+                            {regions.length === 1 ? (
+                                <div id="region" className="flex h-11 items-center gap-2 rounded-lg border border-border bg-muted/40 px-3 text-sm font-medium"><span aria-hidden>{regions[0].flag}</span> {regions[0].name}</div>
+                            ) : <SearchableSelect
                                 id="region"
                                 value={data.region ?? ''}
                                 onChange={(code) => {
@@ -714,10 +738,11 @@ form.post('/host/events', options);
                                 }}
                                 options={regions.map((r) => ({ value: r.code, label: `${r.flag} ${r.name}`, hint: r.area }))}
                                 searchPlaceholder="Search a country"
-                                aria-label="Region"
-                            />
+                                aria-label="Country"
+                            />}
                             <p className="text-xs text-muted-foreground">
-                                Listed on the {regions.find((r) => r.code === data.region)?.name ?? ''} pages of DropRSVP · times in {data.timezone.replace(/_/g, ' ')}.
+                                Listed on the {regionName} pages of DropRSVP · times in {data.timezone.replace(/_/g, ' ')} · tickets priced in {cur}.
+                                {regions.length === 1 && ' This is the country your account is registered in. Contact us to change it.'}
                             </p>
                             {errors.region && <p className="text-xs text-destructive">{errors.region}</p>}
                         </div>
@@ -845,7 +870,8 @@ form.post('/host/events', options);
                                 </div>
                                 <div className="grid gap-1.5">
                                     <Label>Ends</Label>
-                                    <DateTimePicker value={s.ends_at} onChange={(v) => patchSession(i, 'ends_at', v)} />
+                                    <DateTimePicker value={s.ends_at} near={s.starts_at} onChange={(v) => patchSession(i, 'ends_at', v)} />
+                                    {s.ends_at !== '' && s.ends_at < s.starts_at && !errors[`sessions.${i}.ends_at` as keyof typeof errors] && <p className="text-xs text-destructive">This is before it starts.</p>}
                                     {errors[`sessions.${i}.ends_at` as keyof typeof errors] && <p className="text-xs text-destructive">{errors[`sessions.${i}.ends_at` as keyof typeof errors]}</p>}
                                 </div>
                                 <div className="grid gap-1.5">
@@ -972,6 +998,12 @@ form.post('/host/events', options);
                             </div>
                         </div>
                     )}
+                    {platformFee?.payments_ready === false && (
+                        <p className="mb-4 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm">
+                            Online payment for {regionName} isn’t switched on yet, so buyers can’t pay for tickets there. Free tickets work.
+                            {isSuperadmin && <> <a href="/admin/settings?tab=airwallex" target="_blank" rel="noreferrer" className="font-medium underline underline-offset-4">Set up Airwallex</a></>}
+                        </p>
+                    )}
                     <div className="mb-4 flex justify-end">
                         <Button type="button" variant="outline" size="sm" onClick={() => setData('ticketTypes', [...data.ticketTypes, emptyTicket()])}><Plus className="size-3.5" /> Add ticket type</Button>
                     </div>
@@ -1055,7 +1087,7 @@ form.post('/host/events', options);
                                                     const price = parseFloat(t.price || '0');
 
                                                     if (!t.group_min && !t.group_price) {
-                                                        return <p className="mt-1.5 text-xs text-muted-foreground">e.g. buy 3 or more at RM15 each — no need for a separate 3-pax ticket.</p>;
+                                                        return <p className="mt-1.5 text-xs text-muted-foreground">e.g. buy 3 or more at {cur}15 each — no need for a separate 3-pax ticket.</p>;
                                                     }
 
                                                     if (min < 2 || !(each > 0)) {

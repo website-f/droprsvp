@@ -8,6 +8,8 @@ use App\Models\Order;
 use App\Models\Payout;
 use App\Models\User;
 use App\Services\Payments\ChipSendGateway;
+use App\Support\CountryRates;
+use App\Support\OrganizerCountry;
 use App\Support\PlatformFee;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
@@ -21,16 +23,22 @@ class PayoutService
      * event has taken place ("matured") — money from upcoming events is held as
      * pending clearance so refunds/cancellations can't leave the platform short.
      *
-     * @return array{gross:float,fee_label:string,net:float,withdrawn:float,available:float,pending_clearance:float}
+     * One currency at a time (currencyFor): ringgit from CHIP and Singapore
+     * dollars from Airwallex are never added together. Anything they are owed
+     * in another currency is listed under `other`.
+     *
+     * @return array{currency:string,other:array<string,float>,gross:float,fee_label:string,net:float,withdrawn:float,available:float,pending_clearance:float}
      */
     public function balanceFor(User $organizer): array
     {
+        $books = $this->books($organizer);
+        $currency = $this->currencyFor($organizer, $books);
         $eventIds = $organizer->events()->pluck('id');
         // The organizer receives what the buyer paid (ticket revenue + any tax)
         // less the platform's commission, which comes out of their share — the
         // buyer pays no booking fee. Refunds (partial keep the order 'paid') are
         // netted out too.
-        $paid = Order::whereIn('event_id', $eventIds)->where('status', 'paid');
+        $paid = Order::whereIn('event_id', $eventIds)->where('status', 'paid')->where('currency', $currency);
         $net = (float) (clone $paid)->sum(DB::raw('total - fees - refunded_amount'));
 
         // An event's takings mature once it has happened: ends_at (or starts_at when
@@ -40,24 +48,60 @@ class PayoutService
                 ->orWhere(fn ($w) => $w->whereNull('ends_at')->whereNotNull('starts_at')->where('starts_at', '<=', now()))
                 ->orWhere(fn ($w) => $w->whereNull('ends_at')->whereNull('starts_at'));
         })->pluck('id');
-        $maturedNet = (float) Order::whereIn('event_id', $maturedIds)->where('status', 'paid')->sum(DB::raw('total - fees - refunded_amount'));
+        $maturedNet = (float) Order::whereIn('event_id', $maturedIds)->where('status', 'paid')->where('currency', $currency)->sum(DB::raw('total - fees - refunded_amount'));
 
         // Everything already requested, in transfer or paid out is no longer
         // available. 'processing' (a CHIP Send transfer not yet confirmed) was
         // missing here, so money on its way to the organizer showed as
         // available again and could be requested a second time.
-        $withdrawn = (float) Payout::where('user_id', $organizer->id)
+        $withdrawn = (float) Payout::where('user_id', $organizer->id)->where('currency', $currency)
             ->whereIn('status', ['pending', 'processing', 'paid'])
             ->sum('amount');
 
         return [
+            'currency' => $currency,
+            'other' => array_filter(array_diff_key($books, [$currency => 0]), fn (float $left) => $left > 0),
             'gross' => round($net, 2), // organizer's ticket revenue (no fee deducted)
-            'fee_label' => PlatformFee::label($organizer),
+            'fee_label' => PlatformFee::label($organizer, OrganizerCountry::of($organizer)),
             'net' => round($net, 2),
             'withdrawn' => round($withdrawn, 2),
             'available' => max(0.0, round($maturedNet - $withdrawn, 2)),
             'pending_clearance' => max(0.0, round($net - $maturedNet, 2)),
         ];
+    }
+
+    /** @return array<string, float> currency => their share of sales, less what is paid or requested */
+    private function books(User $organizer): array
+    {
+        $left = Order::whereIn('event_id', $organizer->events()->select('id'))->where('status', 'paid')->where('total', '>', 0)
+            ->groupBy('currency')->selectRaw('currency, SUM(total - fees - refunded_amount) as net')->pluck('net', 'currency')->all();
+
+        foreach (Payout::where('user_id', $organizer->id)->whereIn('status', ['pending', 'processing', 'paid'])
+            ->groupBy('currency')->selectRaw('currency, SUM(amount) as total')->pluck('total', 'currency') as $currency => $total) {
+            $left[$currency] = ($left[$currency] ?? 0) - $total;
+        }
+
+        return array_map(fn ($v) => round((float) $v, 2), $left);
+    }
+
+    /**
+     * The currency an organizer is paid in: their country's — unless what they
+     * are still owed is only in another, which then comes first.
+     *
+     * @param  array<string, float>|null  $books
+     */
+    public function currencyFor(User $organizer, ?array $books = null): string
+    {
+        $books ??= $this->books($organizer);
+        $own = CountryRates::for(OrganizerCountry::of($organizer))['currency'];
+        $owed = array_keys(array_filter($books, fn (float $left) => $left > 0));
+
+        return match (true) {
+            in_array($own, $owed, true) => $own,
+            $owed !== [] => $owed[0],
+            isset($books[$own]), $books === [] => $own,
+            default => array_key_first($books),
+        };
     }
 
     /**
@@ -76,8 +120,9 @@ class PayoutService
      */
     public function releaseSchedule(User $organizer): array
     {
+        $currency = $this->currencyFor($organizer);
         $events = $organizer->events()
-            ->withSum(['orders as net' => fn ($q) => $q->where('status', 'paid')], DB::raw('total - fees - refunded_amount'))
+            ->withSum(['orders as net' => fn ($q) => $q->where('status', 'paid')->where('currency', $currency)], DB::raw('total - fees - refunded_amount'))
             ->get(['id', 'title', 'slug', 'starts_at', 'ends_at', 'timezone']);
 
         return $events
@@ -165,7 +210,7 @@ class PayoutService
             // What the commission came to as a share of the money kept.
             'effective_rate' => $netSales > 0 ? round($fees / $netSales * 100, 1) : 0.0,
             'organizer_share' => round($netSales - $fees, 2),
-            'fee' => PlatformFee::toArray($organizer),
+            'fee' => PlatformFee::toArray($organizer, CountryRates::countryOf($event->region)),
             'released' => $releasesAt === null || $releasesAt->isPast(),
             'releases_on' => $releasesAt?->setTimezone($event->timezone ?: config('app.timezone'))->format('j M Y, g:i A'),
             'ticket_types' => $types,
@@ -184,7 +229,7 @@ class PayoutService
     {
         $balance = $this->balanceFor($organizer);
 
-        $payouts = Payout::where('user_id', $organizer->id)->latest('requested_at')->latest('id')->get();
+        $payouts = Payout::where('user_id', $organizer->id)->where('currency', $balance['currency'])->latest('requested_at')->latest('id')->get();
         $paid = round((float) $payouts->where('status', 'paid')->sum('amount'), 2);
         $requested = round((float) $payouts->whereIn('status', ['pending', 'processing'])->sum('amount'), 2);
 
@@ -193,6 +238,7 @@ class PayoutService
             'name' => $organizer->organizerProfile?->business_name ?: $organizer->name,
             'email' => $organizer->email,
             'events' => $organizer->events()->count(),
+            'currency' => $balance['currency'],
             'earned' => $balance['net'],
             'paid_out' => $paid,
             'requested' => $requested,
@@ -200,7 +246,7 @@ class PayoutService
             'clearing' => $balance['pending_clearance'],
             // Owed = earned − already paid. Requested-but-unpaid money is still owed.
             'owed' => max(0.0, round($balance['net'] - $paid, 2)),
-            'fee' => PlatformFee::toArray($organizer),
+            'fee' => PlatformFee::toArray($organizer, OrganizerCountry::of($organizer)),
             'payouts' => $payouts->take(10)->map(fn (Payout $p) => [
                 'reference' => $p->reference,
                 'amount' => round((float) $p->amount, 2),
@@ -215,7 +261,7 @@ class PayoutService
     /** Request a payout for the full available balance. */
     public function request(User $organizer): Payout
     {
-        $available = $this->balanceFor($organizer)['available'];
+        ['available' => $available, 'currency' => $currency] = $this->balanceFor($organizer);
 
         if ($available <= 0) {
             throw ValidationException::withMessages(['payout' => 'You have no funds available to pay out.']);
@@ -225,7 +271,7 @@ class PayoutService
             'user_id' => $organizer->id,
             'reference' => $this->uniqueReference(),
             'amount' => $available,
-            'currency' => 'MYR',
+            'currency' => $currency,
             'status' => 'pending',
             'requested_at' => now(),
         ]);
@@ -267,6 +313,7 @@ class PayoutService
     {
         $amount = round($amount, 2);
         $outstanding = $this->outstanding($organizer);
+        $currency = $this->currencyFor($organizer);
 
         if ($amount <= 0) {
             throw ValidationException::withMessages(['amount' => 'Enter an amount above zero.']);
@@ -274,8 +321,9 @@ class PayoutService
 
         if ($amount > $outstanding) {
             throw ValidationException::withMessages(['amount' => sprintf(
-                'That is more than %s is owed: RM%s after what is already paid or requested.',
+                'That is more than %s is owed: %s%s after what is already paid or requested.',
                 $organizer->organizerProfile?->business_name ?: $organizer->name,
+                CountryRates::symbol($currency),
                 number_format($outstanding, 2),
             )]);
         }
@@ -285,7 +333,7 @@ class PayoutService
             'created_by' => $admin->id,
             'reference' => $this->uniqueReference(),
             'amount' => $amount,
-            'currency' => 'MYR',
+            'currency' => $currency,
             'status' => 'pending',
             'note' => $paid ? null : $note,
             'proof' => $paid ? null : $proof,
@@ -322,6 +370,10 @@ class PayoutService
     {
         if ($payout->status === 'paid') {
             return;
+        }
+        // CHIP Send moves ringgit between Malaysian banks: S$100 would arrive as RM100.
+        if ($payout->currency !== 'MYR') {
+            throw ValidationException::withMessages(['payout' => "CHIP Send only pays in ringgit, and this payout is in {$payout->currency}. Transfer it from your bank, then mark it paid."]);
         }
         if (! $send->configured()) {
             throw ValidationException::withMessages(['payout' => 'CHIP Send is not configured. Add the CHIP Send API keys or pay this out manually.']);

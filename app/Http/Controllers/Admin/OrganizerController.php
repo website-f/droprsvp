@@ -11,6 +11,7 @@ use App\Support\Regions;
 use App\Support\SocialLinks;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Validation\Rule;
 
 class OrganizerController extends Controller
 {
@@ -94,7 +95,7 @@ class OrganizerController extends Controller
                 'website' => $organizer->website,
                 'socials' => SocialLinks::forDisplay($organizer->socials),
                 'phone' => $organizer->phone,
-                'country' => $organizer->country ? Regions::flag($organizer->country).' '.(RegionCatalog::COUNTRIES[$organizer->country][0] ?? $organizer->country) : null,
+                'country' => $organizer->country,
                 'bio' => $organizer->bio,
                 'poster' => $organizer->poster,
                 'gallery' => $organizer->gallery ?? [],
@@ -104,7 +105,17 @@ class OrganizerController extends Controller
                 'reviewed_at' => Dates::display($organizer->reviewed_at, 'j M Y, g:i A'),
                 'review_opened_at' => Dates::display($organizer->review_opened_at, 'j M Y, g:i A'),
             ],
+            'countries' => Regions::countryOptions(),
         ]);
+    }
+
+    /** Where they run events: the only country they can create new ones in (OrganizerCountry). */
+    public function country(Request $request, OrganizerProfile $organizer)
+    {
+        $data = $request->validate(['country' => ['required', 'string', Rule::in(array_keys(RegionCatalog::COUNTRIES))]]);
+        $organizer->update($data);
+
+        return back()->with('flash_success', ($organizer->business_name ?: $organizer->user?->name).' can now create events in '.RegionCatalog::COUNTRIES[$data['country']][0].'. Events they already have stay where they are.');
     }
 
     public function approve(OrganizerProfile $organizer)

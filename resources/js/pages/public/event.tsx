@@ -44,6 +44,8 @@ interface EventView {
     ticket_types: TicketTypeView[];
     /** Over: the page stays, but says so and stops selling. */
     has_ended: boolean;
+    /** "It ran every Tuesday, 29 Dec 2026 to 5 Jan 2027." */
+    ended_note?: string | null;
     /** Admin → Payment tests. */
     is_test?: boolean;
     /** "Free", "RM 25.00", "RM 25.00 – RM 80.00" — null when there is nothing to price. */
@@ -267,7 +269,7 @@ export default function PublicEvent({ event, participants, discussion, reviews, 
                     <div className="border-b border-border bg-muted/50">
                         <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 text-sm sm:px-6">
                             <span className="flex items-center gap-2 font-semibold"><CalendarCheck className="size-4" /> This event has ended</span>
-                            {event.when && <span className="text-muted-foreground">It took place on {event.when}.</span>}
+                            {event.ended_note && <span className="text-muted-foreground">{event.ended_note}</span>}
                             <span className="flex flex-wrap gap-x-4 gap-y-1 sm:ml-auto">
                                 {event.gallery.length > 0 && (
                                     <button type="button" className="font-medium underline underline-offset-4"

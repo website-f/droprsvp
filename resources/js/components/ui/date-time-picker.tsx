@@ -20,10 +20,12 @@ const clamp = (n: number, max: number) => Math.min(max, Math.max(0, n));
  * Value format is "YYYY-MM-DDTHH:mm" (same as datetime-local) so callers and
  * the backend are unchanged.
  */
-export function DateTimePicker({ value, onChange, id, placeholder = 'Pick date & time' }: {
+export function DateTimePicker({ value, onChange, id, near = '', placeholder = 'Pick date & time' }: {
     value: string;
     onChange: (v: string) => void;
     id?: string;
+    /** While empty, open on (and default to) this value's day instead of today: an end near its start. */
+    near?: string;
     placeholder?: string;
 }) {
     const { date, time } = parse(value);
@@ -33,6 +35,15 @@ export function DateTimePicker({ value, onChange, id, placeholder = 'Pick date &
         const base = date ? new Date(`${date}T00:00:00`) : new Date();
         return new Date(base.getFullYear(), base.getMonth(), 1);
     });
+    const nearDay = parse(near).date;
+    const toggle = () => {
+        if (!open && !date && nearDay) {
+            const n = new Date(`${nearDay}T00:00:00`);
+            setCursor(new Date(n.getFullYear(), n.getMonth(), 1));
+        }
+
+        setOpen(!open);
+    };
     const ref = useRef<HTMLDivElement>(null);
 
     useEffect(() => {
@@ -52,15 +63,15 @@ export function DateTimePicker({ value, onChange, id, placeholder = 'Pick date &
 
     const label = value ? new Date(value).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : '';
     const pickDay = (d: Date) => onChange(compose(ymd(d), time || '19:00'));
-    const setHH = (h: string) => onChange(compose(date || ymd(new Date()), `${h}:${mm || '00'}`));
-    const setMM = (m: string) => onChange(compose(date || ymd(new Date()), `${hh || '19'}:${m}`));
+    const setHH = (h: string) => onChange(compose(date || nearDay || ymd(new Date()), `${h}:${mm || '00'}`));
+    const setMM = (m: string) => onChange(compose(date || nearDay || ymd(new Date()), `${hh || '19'}:${m}`));
 
     return (
         <div className="relative" ref={ref}>
             <button
                 type="button"
                 id={id}
-                onClick={() => setOpen((o) => !o)}
+                onClick={toggle}
                 className="flex h-11 w-full items-center gap-2 rounded-lg border border-input bg-card px-3 text-left text-sm outline-none transition-[color,box-shadow] focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/20"
             >
                 <CalendarDays className="size-4 shrink-0 text-muted-foreground" />

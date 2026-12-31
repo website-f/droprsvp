@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { CustomerProfile } from '@/components/customer-profile';
 import { AppSelect } from '@/components/ui/app-select';
 import { Button } from '@/components/ui/button';
+import { money as inCurrency } from '@/lib/money';
 import { cn } from '@/lib/utils';
 
 interface Customer {
@@ -15,11 +16,11 @@ interface PageLink { url: string | null; label: string; active: boolean }
 interface Props {
     customers: { data: Customer[]; links: PageLink[]; from: number | null; to: number | null; total: number };
     totals: { people: number; orders: number; tickets: number; spent: number };
+    currency: string;
     filters: { q: string; event: string; sort: string };
     events: { value: string; label: string }[];
 }
 
-const money = (n: number) => `RM ${n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const SORTS = [
     { value: 'recent', label: 'Latest purchase' },
     { value: 'spent', label: 'Spent the most' },
@@ -31,7 +32,8 @@ const SORTS = [
  * Everyone who has bought from you, across all your events — one row per
  * person — with a CSV export of the same list.
  */
-export default function Customers({ customers, totals, filters, events }: Props) {
+export default function Customers({ customers, totals, currency, filters, events }: Props) {
+    const money = (n: number) => inCurrency(n, currency);
     const [q, setQ] = useState(filters.q);
     const [open, setOpen] = useState<string | null>(null);
     const first = useRef(true);

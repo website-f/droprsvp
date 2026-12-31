@@ -12,7 +12,7 @@ import { SearchableSelect } from '@/components/ui/searchable-select';
 import { currencySymbol, money } from '@/lib/money';
 import { cn } from '@/lib/utils';
 
-interface Gateway { key: string; label: string; mode: 'live' | 'sandbox' | 'fake' }
+interface Gateway { key: string; label: string; mode: 'live' | 'sandbox' | 'fake' | 'off' }
 interface Place { region: string; name: string; flag: string; currency: string; suggested: number; max: number; gateway: Gateway }
 interface TestOrder {
     reference: string; status: string; total: number; currency: string; gateway: Gateway; method: PaymentInfo | null;
@@ -29,6 +29,7 @@ interface Past { reference: string; title: string; total: number; refunded: numb
 const MODE: Record<Gateway['mode'], { label: string; note: string; tone: string }> = {
     live: { label: 'Live', note: 'Charges a real card or bank account.', tone: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300' },
     sandbox: { label: 'Sandbox', note: 'Pay with an Airwallex test card. No real money moves.', tone: 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300' },
+    off: { label: 'Not set up', note: 'Nobody can pay in this country until Airwallex is set up.', tone: 'bg-destructive/10 text-destructive' },
     fake: { label: 'Development', note: 'Pays instantly without a gateway. No real money moves.', tone: 'bg-muted text-muted-foreground' },
 };
 
@@ -123,7 +124,7 @@ function TestCard({ test, onRemove }: { test: Test; onRemove: () => void }) {
                 <div className="flex shrink-0 flex-wrap items-center gap-2">
                     <Button asChild variant="outline" size="sm"><a href={`/${test.region}/e/${test.slug}/`} target="_blank" rel="noreferrer">Event page <ExternalLink className="size-3.5" /></a></Button>
                     <Button variant="outline" size="sm" onClick={onRemove}><Trash2 className="size-3.5" /> Remove</Button>
-                    {!test.ended && <Button size="sm" className="max-sm:order-first max-sm:w-full" onClick={pay} disabled={busy !== null}><CreditCard className="size-3.5" /> {latest ? 'Pay again' : `Pay ${amount}`}</Button>}
+                    {!test.ended && test.gateway.mode !== 'off' && <Button size="sm" className="max-sm:order-first max-sm:w-full" onClick={pay} disabled={busy !== null}><CreditCard className="size-3.5" /> {latest ? 'Pay again' : `Pay ${amount}`}</Button>}
                 </div>
             </header>
 
@@ -229,7 +230,7 @@ function RemoveDialog({ test, onClose }: { test: Test | null; onClose: () => voi
  * Admin → Payment tests: a hidden event that charges a small real amount, to
  * check a gateway end to end before (or while) customers use it.
  */
-export default function PaymentTests({ tests, places, history }: { tests: Test[]; places: Place[]; history: Past[] }) {
+export default function PaymentTests({ tests, places, history, airwallexProblem }: { tests: Test[]; places: Place[]; history: Past[]; airwallexProblem?: string | null }) {
     // Start on a country Airwallex serves, when there is one: that is the
     // gateway worth proving. Singapore first, where "1" is about a dollar.
     const abroad = places.filter((p) => p.gateway.key === 'airwallex');
@@ -268,6 +269,16 @@ export default function PaymentTests({ tests, places, history }: { tests: Test[]
                         Create a hidden event with a small price and pay for it yourself. Only superadmins can open it, and it never appears in listings, reports or payouts.
                     </p>
                 </div>
+
+                {airwallexProblem && (
+                    <div className="mb-6 flex items-start gap-2.5 rounded-lg bg-amber-100 p-3 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-200">
+                        <TriangleAlert className="mt-0.5 size-4 shrink-0" />
+                        <p>
+                            <span className="font-medium">Countries outside Malaysia can’t take payments yet.</span> {airwallexProblem}{' '}
+                            <Link href="/admin/settings?tab=airwallex" className="font-medium underline underline-offset-4">Open Airwallex settings</Link>
+                        </p>
+                    </div>
+                )}
 
                 <form
                     onSubmit={(e) => {

@@ -21,9 +21,12 @@ use App\Services\Payments\Airwallex;
  * A blank field in a layer means "inherit". An organizer on a negotiated
  * rate (users.platform_fee_*) keeps it in every country — see PlatformFee.
  *
- * How the buyer pays follows the country too: CHIP is Malaysian (MYR only),
- * so Malaysia always uses CHIP, and other countries use Airwallex once it is
- * set up — charging in the country's own currency.
+ * How the buyer pays follows the country, with no exceptions: Malaysia pays
+ * through CHIP in ringgit, everywhere else through Airwallex in the country's
+ * own currency. There is no fallback from one to the other. While Airwallex
+ * was off, foreign events used to go to CHIP in ringgit without a word, so an
+ * S$50 ticket sold for RM50; now paying there waits until it is on, and
+ * paymentsReady() / Airwallex::problem() say why.
  */
 final class CountryRates
 {
@@ -33,7 +36,7 @@ final class CountryRates
     public const HOME = 'MY';
 
     /** Overridable fields. */
-    public const FIELDS = ['fee_percent', 'fee_flat', 'tax_percent', 'tax_label', 'currency', 'gateway'];
+    public const FIELDS = ['fee_percent', 'fee_flat', 'tax_percent', 'tax_label', 'currency'];
 
     /** Container key of the per-request memo (not a static: it would outlive the request). */
     private const MEMO = 'country-rates.memo';
@@ -102,21 +105,12 @@ final class CountryRates
         $foreign = $country === self::HOME ? [] : $raw['foreign'];
         $r = array_replace(self::defaults(), $foreign, $own);
 
-        // Malaysia is CHIP's; elsewhere Airwallex once it is set up, unless an
-        // admin pinned a country to one or the other.
-        $gateway = $country === self::HOME ? 'chip' : (string) ($r['gateway'] ?? 'auto');
-        if ($gateway === 'auto' || ! in_array($gateway, ['chip', 'airwallex'], true)) {
-            $gateway = $country !== self::HOME && Airwallex::configured() ? 'airwallex' : 'chip';
-        }
-        if ($gateway === 'airwallex' && ! Airwallex::configured()) {
-            $gateway = 'chip';
-        }
-
-        // CHIP only takes ringgit. Airwallex charges in the country's own
-        // currency unless an admin chose another.
-        $currency = $gateway === 'chip'
+        // CHIP only takes ringgit. Abroad it is the country's own currency
+        // unless an admin chose another.
+        $home = $country === self::HOME;
+        $currency = $home
             ? 'MYR'
-            : strtoupper((string) (($r['currency'] ?? '') ?: (RegionCatalog::COUNTRIES[$country][1] ?? 'MYR')));
+            : strtoupper((string) (($r['currency'] ?? '') ?: (RegionCatalog::COUNTRIES[$country][1] ?? 'USD')));
 
         $memo[$country] = [
             'country' => $country,
@@ -125,7 +119,7 @@ final class CountryRates
             'tax_percent' => (float) $r['tax_percent'],
             'tax_label' => (string) $r['tax_label'],
             'currency' => $currency,
-            'gateway' => $gateway,
+            'gateway' => $home ? 'chip' : 'airwallex',
             'source' => $own !== [] ? 'country' : ($foreign !== [] ? 'foreign' : 'default'),
         ];
         app()->instance(self::MEMO, $memo);
@@ -140,6 +134,12 @@ final class CountryRates
 
         // A payment test charges exactly the amount the admin typed.
         return $event?->isTest() ? ['tax_percent' => 0.0] + $rates : $rates;
+    }
+
+    /** Can a buyer pay for an event in this country right now? */
+    public static function paymentsReady(?string $country): bool
+    {
+        return self::for($country)['gateway'] === 'chip' || Airwallex::configured();
     }
 
     /** "en-sg" → "SG" (also for a region that has since been switched off). */
@@ -192,9 +192,6 @@ final class CountryRates
         }
         if (filled($v['currency'] ?? null) && preg_match('/^[A-Za-z]{3}$/', (string) $v['currency'])) {
             $out['currency'] = strtoupper((string) $v['currency']);
-        }
-        if (in_array($v['gateway'] ?? null, ['chip', 'airwallex'], true)) {
-            $out['gateway'] = $v['gateway'];
         }
 
         return $out;

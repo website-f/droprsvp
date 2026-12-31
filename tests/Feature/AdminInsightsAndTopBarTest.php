@@ -96,6 +96,21 @@ class AdminInsightsAndTopBarTest extends TestCase
         $this->assertSame('unpaid', $status[$third->id]['status']);
     }
 
+    public function test_a_ringgit_payout_does_not_mark_singapore_dollar_sales_as_paid(): void
+    {
+        $host = User::factory()->create();
+        $sg = $this->event($host, 'Singapore', ['ends_at' => now()->subDays(9)]);
+        $my = $this->event($host, 'Malaysia', ['ends_at' => now()->subDays(3)]);
+        $this->sale($sg, 110, 10, now()->subDays(10));
+        $sg->orders()->update(['currency' => 'SGD']);
+        $this->sale($my, 110, 10, now()->subDays(4));
+        Payout::create(['user_id' => $host->id, 'reference' => 'PO-RM', 'amount' => 100, 'currency' => 'MYR', 'status' => 'paid', 'paid_at' => now()]);
+
+        $status = EventPayoutStatus::for([$sg, $my]);
+
+        $this->assertSame(['unpaid', 'paid'], [$status[$sg->id]['status'], $status[$my->id]['status']]);
+    }
+
     public function test_the_payouts_list_filters_paid_from_not_paid_and_shows_who_is_owed(): void
     {
         $paidHost = User::factory()->create(['name' => 'Paid Host']);
@@ -110,7 +125,7 @@ class AdminInsightsAndTopBarTest extends TestCase
         $this->actingAs($admin)->get('/admin/payouts?status=awaiting')->assertInertia(fn (Assert $p) => $p
             ->has('payouts.data', 1)->where('payouts.data.0.reference', 'PO-WAIT')
             ->where('counts.awaiting', 1)->where('counts.paid', 1)
-            ->where('totals.awaiting', 50)->where('totals.paid', 100));
+            ->where('totals.awaiting', [['currency' => 'MYR', 'amount' => 50]])->where('totals.paid', [['currency' => 'MYR', 'amount' => 100]]));
 
         $this->actingAs($admin)->get('/admin/payouts?status=paid')->assertInertia(fn (Assert $p) => $p
             ->has('payouts.data', 1)->where('payouts.data.0.reference', 'PO-PAID'));

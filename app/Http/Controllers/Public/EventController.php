@@ -138,8 +138,11 @@ class EventController extends Controller
         if ($event->nextStartsAt()) {
             $manager->meta('event:start_time', $event->nextStartsAt()->copy()->setTimezone($tz)->toIso8601String(), true);
         }
-        if ($event->ends_at) {
-            $manager->meta('event:end_time', $event->ends_at->setTimezone($tz)->toIso8601String(), true);
+        // The same date's end, not the last one's: "starts 5 Jan, ends 30 Mar"
+        // would read as one event three months long.
+        $next = $event->nextSession();
+        if ($endsAt = $next ? $next->ends_at : $event->ends_at) {
+            $manager->meta('event:end_time', $endsAt->copy()->setTimezone($tz)->toIso8601String(), true);
         }
 
         // Draft / owner-preview pages must never be indexed.
@@ -192,6 +195,7 @@ class EventController extends Controller
                 // Past events keep their page (links in the wild, the blog, receipts)
                 // but say so, stop selling, and point at what is coming up instead.
                 'has_ended' => $ended,
+                'ended_note' => $event->endedNote(),
                 // What a ticket costs, stated in the header rather than only in the
                 // ticket box further down — "Free", "RM 25.00", "RM 25.00 – RM 80.00".
                 'price_label' => $this->priceLabel($priced, $currency),
@@ -618,8 +622,12 @@ class EventController extends Controller
         $ends = $event->ends_at?->setTimezone($tz);
         $url = Url::to('e', $event->slug);
 
-        $when = $starts?->format('l, j F Y, g:ia')
-            .($ends ? ' – '.$ends->format($ends->isSameDay($starts) ? 'g:ia' : 'l, j F Y, g:ia') : '');
+        $repeat = $event->repeatLabel();
+        $when = $repeat !== null
+            // Several dates: the pattern and the next one (all are listed under Schedule).
+            ? $repeat.($ended ? '' : ', next '.$event->nextStartsAt()?->copy()->setTimezone($tz)->format('l, j F Y, g:ia'))
+            : $starts?->format('l, j F Y, g:ia')
+                .($ends ? ' – '.$ends->format($ends->isSameDay($starts) ? 'g:ia' : 'l, j F Y, g:ia') : '');
 
         $html = '<nav aria-label="Breadcrumb"><a href="'.e(Url::to()).'">Home</a> › '
             .'<a href="'.e(Url::to('all')).'">Events</a> › '.e($event->title).'</nav>';
@@ -632,7 +640,7 @@ class EventController extends Controller
 
         if ($ended) {
             $html .= '<p><strong>This event has ended.</strong>'
-                .($starts ? ' It took place on '.e($starts->format('l, j F Y')).'.' : '')
+                .(($note = $event->endedNote()) ? ' '.e($note) : '')
                 .($related !== [] ? ' See the upcoming events below.' : '').'</p>';
         }
 

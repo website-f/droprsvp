@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\AppNotification;
 use App\Models\Event;
 use App\Models\Order;
 use App\Models\Setting;
@@ -12,6 +13,7 @@ use App\Services\CheckInService;
 use App\Services\CheckoutService;
 use App\Services\Payments\Airwallex;
 use App\Services\Payments\PaymentGateway;
+use App\Services\PayoutService;
 use App\Support\CountryRates;
 use App\Support\PlatformFee;
 use App\Support\Qr;
@@ -107,7 +109,7 @@ class CountryPaymentsTest extends TestCase
 
         $sg = CountryRates::for('SG');
         $this->assertSame([7.0, 9.0, 'GST', 'country'], [$sg['fee_percent'], $sg['tax_percent'], $sg['tax_label'], $sg['source']]);
-        $this->assertSame('MYR', $sg['currency'], 'without Airwallex everything is CHIP, in ringgit');
+        $this->assertSame(['airwallex', 'SGD'], [$sg['gateway'], $sg['currency']], 'abroad is Airwallex in local money, set up or not');
         $this->assertArrayNotHasKey('ZZ', CountryRates::raw()['countries'], 'unknown countries are dropped');
 
         // An organizer's own rate wins in every country.
@@ -124,10 +126,77 @@ class CountryPaymentsTest extends TestCase
         $this->assertSame(['airwallex', 'SGD'], [$sg['gateway'], $sg['currency']]);
         $this->assertSame(['chip', 'MYR'], [CountryRates::for('MY')['gateway'], CountryRates::for('MY')['currency']], 'Malaysia stays on CHIP');
 
-        // An admin can pin a country to CHIP (ringgit) or another currency.
-        CountryRates::save(['foreign' => ['currency' => 'USD'], 'countries' => ['ID' => ['gateway' => 'chip']]]);
-        $this->assertSame('USD', CountryRates::for('TH')['currency']);
-        $this->assertSame(['chip', 'MYR'], [CountryRates::for('ID')['gateway'], CountryRates::for('ID')['currency']]);
+        // An admin can charge abroad in another currency, but not through CHIP:
+        // a country pinned to it before that choice was removed is not either.
+        Setting::putArray('country_rates', ['foreign' => ['currency' => 'USD', 'gateway' => 'chip'], 'countries' => ['ID' => ['gateway' => 'chip', 'currency' => 'IDR']]]);
+        CountryRates::forget();
+        $this->assertSame(['airwallex', 'USD'], [CountryRates::for('TH')['gateway'], CountryRates::for('TH')['currency']]);
+        $this->assertSame(['airwallex', 'IDR'], [CountryRates::for('ID')['gateway'], CountryRates::for('ID')['currency']]);
+    }
+
+    public function test_a_foreign_ticket_never_falls_back_to_chip_while_airwallex_is_off(): void
+    {
+        Mail::fake();
+        $admin = $this->superadmin();
+        // Keys saved for production, but the switch left off.
+        Airwallex::save(['enabled' => false, 'env' => 'production', 'production' => ['client_id' => 'cid', 'account_id' => '', 'api_key' => 'live-key']]);
+        $this->assertSame('Production is in use, but its account ID is missing. The Airwallex switch is off.', Airwallex::problem());
+
+        [$event, $tt] = $this->event('en-sg', 1);
+        $this->get('/en-sg/e/'.$event->slug.'/')->assertInertia(fn (Assert $p) => $p->where('event.currency', 'SGD'));
+        $order = $this->openOrder($event, $tt, 1);
+        $this->assertSame(['airwallex', 'SGD'], [$order->gateway, $order->currency]);
+
+        $buyer = ['buyer_name' => 'Wei', 'buyer_email' => 'wei@example.sg', 'buyer_phone' => '6591234567', 'consent' => true];
+        $this->post(route('checkout.pay', $order), $buyer)->assertSessionHas('flash_error');
+        $this->post(route('checkout.pay', $order), $buyer)->assertSessionHas('flash_error');
+        $this->assertSame(['pending', null], [$order->fresh()->status, $order->fresh()->payment_ref]);
+        // The admins hear about it, once.
+        $this->assertSame(1, AppNotification::where('user_id', $admin->id)->where('title', 'A buyer outside Malaysia could not pay')->count());
+
+        // Malaysia is not affected.
+        [$my, $myTt] = $this->event('en-my', 50);
+        $this->assertSame(['chip', 'MYR'], [$this->openOrder($my, $myTt, 1)->gateway, Order::latest('id')->first()->currency]);
+
+        // The settings, the payment tests and the event form all say so.
+        $this->actingAs($admin)->get('/admin/settings')->assertInertia(fn (Assert $p) => $p->where('airwallex.problem', Airwallex::problem()));
+        $this->actingAs($admin)->get('/admin/payment-tests')->assertInertia(fn (Assert $p) => $p->where('airwallexProblem', Airwallex::problem()));
+        $this->actingAs($admin)->get('/host/events/create')->assertInertia(fn (Assert $p) => $p
+            ->where('feesByRegion.en-sg.currency', 'SGD')->where('feesByRegion.en-sg.payments_ready', false)
+            ->where('feesByRegion.en-my.currency', 'MYR')->where('feesByRegion.en-my.payments_ready', true));
+        $this->actingAs($admin)->post('/admin/settings/airwallex', ['enabled' => false, 'env' => 'production', 'production' => ['client_id' => 'cid', 'account_id' => 'acct_1']])
+            ->assertSessionHas('flash_warning', 'Saved, but events outside Malaysia can’t take payments yet. The Airwallex switch is off.');
+    }
+
+    public function test_an_organizer_is_paid_in_the_currency_they_sold_in(): void
+    {
+        $this->airwallexOn();
+        $host = $this->organizer();
+        $host->organizerProfile()->create(['status' => 'approved', 'country' => 'SG', 'business_name' => 'Lion City Events']);
+        $sell = function (string $region, float $total, string $currency) use ($host) {
+            [$event] = $this->event($region);
+            $event->update(['user_id' => $host->id, 'starts_at' => now()->subWeek(), 'ends_at' => now()->subWeek()]);
+            Order::create(['reference' => 'DR-'.Str::random(6), 'event_id' => $event->id, 'status' => 'paid', 'subtotal' => $total, 'total' => $total, 'fees' => 0, 'currency' => $currency, 'paid_at' => now()]);
+        };
+        $sell('en-sg', 100, 'SGD');
+        $sell('en-sg', 30, 'MYR');   // sold through CHIP before this rule
+
+        $payouts = app(PayoutService::class);
+        $balance = $payouts->balanceFor($host);
+        $this->assertSame(['SGD', 100.0, ['MYR' => 30.0]], [$balance['currency'], $balance['available'], $balance['other']], 'never added together');
+        $this->actingAs($host)->get('/host/payouts')->assertOk()->assertInertia(fn (Assert $p) => $p->where('balance.currency', 'SGD'));
+        $this->actingAs($host)->get('/host/finance')->assertOk();
+        $this->actingAs($host)->get('/host/customers')->assertInertia(fn (Assert $p) => $p->where('currency', 'SGD'));
+
+        $payout = $payouts->request($host);
+        $this->assertSame(['SGD', 100.0], [$payout->currency, (float) $payout->amount]);
+
+        // CHIP Send would turn S$100 into RM100.
+        $this->actingAs($this->superadmin())->post("/admin/payouts/{$payout->reference}/send")->assertSessionHasErrors('payout');
+        $this->assertSame('pending', $payout->fresh()->status);
+
+        // With the dollars on their way, the ringgit still owed comes up next.
+        $this->assertSame(['MYR', 30.0], [$payouts->balanceFor($host)['currency'], $payouts->balanceFor($host)['available']]);
     }
 
     public function test_the_admin_sets_country_rates_including_several_countries_at_once(): void
@@ -149,7 +218,6 @@ class CountryPaymentsTest extends TestCase
         $this->assertSame('VAT', CountryRates::for('PH')['tax_label']);
 
         $this->actingAs($admin)->post('/admin/settings/country-rates', ['countries' => ['XX' => ['tax_percent' => 1]]])->assertSessionHasErrors('countries');
-        $this->actingAs($admin)->post('/admin/settings/country-rates', ['countries' => ['MY' => ['gateway' => 'airwallex']]])->assertSessionHasErrors('countries');
         $this->actingAs($admin)->post('/admin/settings/country-rates', ['foreign' => ['fee_percent' => 120]])->assertSessionHasErrors('foreign.fee_percent');
 
         $this->actingAs($admin)->get('/admin/settings')->assertInertia(fn (Assert $p) => $p

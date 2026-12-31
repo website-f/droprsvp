@@ -5,7 +5,7 @@ namespace App\Http\Controllers\Host;
 use App\Http\Controllers\Controller;
 use App\Models\Event;
 use App\Services\PayoutService;
-use App\Support\PlatformFee;
+use App\Support\CountryRates;
 use Illuminate\Http\Request;
 
 /**
@@ -34,6 +34,7 @@ class FinanceController extends Controller
         $events = Event::where('user_id', $user->id)
             ->withCount(['tickets as sold' => fn ($q) => $q->whereIn('status', ['valid', 'checked_in'])])
             ->withSum(['orders as gross' => fn ($q) => $q->where('status', 'paid')], \DB::raw('total - refunded_amount'))
+            ->withMax(['orders as currency' => fn ($q) => $q->where('status', 'paid')->where('total', '>', 0)], 'currency')
             ->withSum(['orders as platform_fee' => fn ($q) => $q->where('status', 'paid')], 'fees')
             ->get()
             ->map(function (Event $e) {
@@ -48,13 +49,14 @@ class FinanceController extends Controller
                     'gross' => $gross,
                     'fee' => $fee,
                     'net' => round($gross - $fee, 2),
+                    'currency' => $e->currency ?: CountryRates::forEvent($e)['currency'],
                 ];
             })
             ->sortByDesc('net')->values();
 
         return inertia('host/finance', [
             'balance' => $balance,
-            'feeLabel' => PlatformFee::label($user),
+            'feeLabel' => $balance['fee_label'],
             'events' => $events,
         ]);
     }

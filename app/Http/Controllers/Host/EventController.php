@@ -19,6 +19,7 @@ use App\Support\CountryRates;
 use App\Support\CustomFields;
 use App\Support\EventSlug;
 use App\Support\HtmlSanitizer;
+use App\Support\OrganizerCountry;
 use App\Support\PlatformFee;
 use App\Support\Regions;
 use App\Support\Url;
@@ -73,8 +74,9 @@ class EventController extends Controller
             'categories' => EventCategory::orderBy('name')->get(['id', 'name']),
             'cities' => Cities::malaysia(),
             // Where the event happens: its region decides which region's pages
-            // list it, and its timezone.
-            'regions' => $this->regionOptions(),
+            // list it, and its timezone, currency and gateway. An organizer is
+            // offered the country they registered in (OrganizerCountry).
+            'regions' => $this->regionOptions(OrganizerCountry::regions($request->user())),
             'suggestedRegion' => $this->suggestedRegion($request),
             'seatTemplates' => SeatTemplate::where('user_id', $request->user()->id)
                 ->orderByDesc('id')->get(['id', 'name', 'data']),
@@ -143,7 +145,7 @@ class EventController extends Controller
             'cities' => Cities::malaysia(),
             // Where the event happens: its region decides which region's pages
             // list it, and its timezone.
-            'regions' => $this->regionOptions(),
+            'regions' => $this->regionOptions(OrganizerCountry::regions($event->user, $request->user(), $event)),
             'suggestedRegion' => $this->suggestedRegion($request),
             'seatTemplates' => SeatTemplate::where('user_id', $request->user()->id)
                 ->orderByDesc('id')->get(['id', 'name', 'data']),
@@ -437,7 +439,7 @@ class EventController extends Controller
             'sections.*.rotation' => ['nullable', 'integer', 'min:0', 'max:359'],
             'visibility' => ['required', 'in:public,unlisted,private'],
             'timezone' => ['required', 'string', 'max:64'],
-            'region' => ['nullable', 'string', Rule::in(Regions::codes())],
+            'region' => ['nullable', 'string', Rule::in($this->regionCodes($request, $event))],
             'is_online' => ['boolean'],
             'venue_name' => ['nullable', 'string', 'max:180'],
             'venue_address' => ['nullable', 'string', 'max:255'],
@@ -486,6 +488,7 @@ class EventController extends Controller
             'ticketTypes.*.sales_end' => ['nullable', 'date', 'after_or_equal:ticketTypes.*.sales_start'],
             'ticketTypes.*.is_active' => ['boolean'],
         ] + CustomFields::rules(), [
+            'region.in' => 'Your account can’t create events in that country. Contact us if you need to.',
             'sessions.required' => 'Add the date and time of the event before publishing.',
             'sessions.min' => 'Add the date and time of the event before publishing.',
             'sessions.*.starts_at.required' => 'Pick when the event starts.',
@@ -567,18 +570,25 @@ class EventController extends Controller
     }
 
     /**
-     * The enabled regions for the event form, each with the timezones of its
-     * country so the browser can suggest one from its own timezone.
+     * Regions for the event form, each with the timezones of its country so
+     * the browser can suggest one from its own timezone.
      *
+     * @param  list<array<string, mixed>>  $regions
      * @return list<array<string, mixed>>
      */
-    private function regionOptions(): array
+    private function regionOptions(array $regions): array
     {
         return array_map(fn (array $r) => [
             'code' => $r['code'], 'name' => $r['name'], 'flag' => $r['flag'], 'country' => $r['country'],
             'timezone' => $r['timezone'], 'area' => $r['area'], 'default' => $r['default'],
             'zones' => \DateTimeZone::listIdentifiers(\DateTimeZone::PER_COUNTRY, $r['country']),
-        ], Regions::enabled());
+        ], $regions);
+    }
+
+    /** @return list<string> the regions this event may be saved in */
+    private function regionCodes(Request $request, ?Event $event): array
+    {
+        return array_column(OrganizerCountry::regions($event?->user ?? $request->user(), $request->user(), $event), 'code');
     }
 
     /** @return array<string, array<string, mixed>> region code => PlatformFee::toArray() there */
@@ -589,12 +599,12 @@ class EventController extends Controller
             ->all();
     }
 
-    /** The region this organizer last ran an event in, if it is still on. */
+    /** The region this organizer last ran an event in, if they can still use it. */
     private function suggestedRegion(Request $request): ?string
     {
         $last = Event::whereIn('user_id', $request->user()->manageableOwnerIds())->latest('id')->value('region');
 
-        return Regions::isEnabled($last) ? $last : null;
+        return in_array($last, $this->regionCodes($request, null), true) ? $last : null;
     }
 
     /**
@@ -605,7 +615,8 @@ class EventController extends Controller
      * Singapore" keeps Singapore time. When no region is sent (an older form,
      * an edit that leaves it alone), the timezone says where the event is;
      * failing that it stays where it was, then the organizer's last region,
-     * then the default.
+     * then the default. Always one the event's owner may use: a clock set to
+     * Singapore does not move a Malaysian organizer's event there.
      */
     private function settleRegion(array $data, Request $request, ?Event $event = null): array
     {
@@ -613,6 +624,7 @@ class EventController extends Controller
         $timezone = $data['timezone'] ?? null;
         $fits = fn (?array $r) => $r && in_array($timezone, \DateTimeZone::listIdentifiers(\DateTimeZone::PER_COUNTRY, $r['country']), true);
         $current = Regions::find($event?->region);
+        $allowed = $this->regionCodes($request, $event);
 
         $region = $picked
             ?? ($fits($current) ? $current : null)
@@ -621,10 +633,15 @@ class EventController extends Controller
             ?? Regions::find($this->suggestedRegion($request))
             ?? Regions::default();
 
+        $settled = $picked;
+        if (! in_array($region['code'], $allowed, true)) {
+            $region = $settled = $current ?? Regions::find($allowed[0] ?? null) ?? Regions::default();
+        }
+
         $data['region'] = $region['code'];
 
-        if ($picked && ! $fits($picked)) {
-            $data['timezone'] = $picked['timezone'];
+        if ($settled && ! $fits($settled)) {
+            $data['timezone'] = $settled['timezone'];
         }
 
         return $data;
@@ -676,7 +693,7 @@ class EventController extends Controller
             'status' => ($data['publish'] ?? false) ? 'published' : 'draft',
             'published_at' => ($data['publish'] ?? false) ? now() : null,
             'starts_at' => collect($data['sessions'] ?? [])->min('starts_at'),
-            'ends_at' => collect($data['sessions'] ?? [])->max('ends_at'),
+            'ends_at' => Event::lastEnd($data['sessions'] ?? [], $data['timezone']),
         ];
     }
 

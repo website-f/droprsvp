@@ -6,8 +6,9 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Label } from '@/components/ui/label';
+import { money } from '@/lib/money';
 
-interface Balance { gross: number; fee_label: string; net: number; withdrawn: number; available: number; pending_clearance: number }
+interface Balance { currency: string; other?: Record<string, number>; gross: number; fee_label: string; net: number; withdrawn: number; available: number; pending_clearance: number }
 interface PayoutRow {
     reference: string; amount: number; currency: string; status: string; requested_at: string | null; paid_at: string | null;
     method?: string | null; note?: string | null; proof?: string | null; by_admin?: boolean;
@@ -42,7 +43,8 @@ function Step({ n, title, children }: { n: number; title: string; children: Reac
 export default function Payouts({ balance, payouts, bank, business, banks, schedule = [] }: { balance: Balance; payouts: PayoutRow[]; bank: Bank; business: Business; banks: BankOption[]; schedule?: Release[] }) {
     const flash = usePage().props.flash as { success?: string; error?: string } | undefined;
     const errors = usePage().props.errors as Record<string, string>;
-    const rm = (n: number) => `RM ${n.toFixed(2)}`;
+    const rm = (n: number) => money(n, balance.currency);
+    const other = Object.entries(balance.other ?? {});
 
     // The next event still holding money — what the organizer is waiting on.
     const nextRelease = schedule.find((r) => !r.available);
@@ -101,6 +103,7 @@ export default function Payouts({ balance, payouts, bank, business, banks, sched
                         <Line label="Ticket revenue (yours to keep)" value={rm(balance.net)} strong />
                         {balance.pending_clearance > 0 && <Line label="Held until events end" value={`− ${rm(balance.pending_clearance)}`} />}
                         <Line label="Already paid out / requested" value={`− ${rm(balance.withdrawn)}`} />
+                        {other.length > 0 && <p className="mt-2 text-xs text-muted-foreground">You also have {other.map(([c, n]) => money(n, c)).join(' and ')} from sales in another currency. It is paid out separately.</p>}
                     </div>
                     {/* Was "the platform fee is paid by buyers at checkout, not
                         deducted from you" — no longer true: the commission comes
@@ -307,7 +310,7 @@ export default function Payouts({ balance, payouts, bank, business, banks, sched
                             {payouts.map((p) => (
                                 <li key={p.reference} className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 py-2 last:border-0">
                                     <div className="min-w-0">
-                                        <div className="font-medium">{rm(p.amount)}</div>
+                                        <div className="font-medium">{money(p.amount, p.currency)}</div>
                                         <div className="text-xs text-muted-foreground">
                                             {p.reference} · {p.by_admin ? 'sent by DropRSVP' : 'requested'} {p.requested_at}{p.paid_at ? ` · paid ${p.paid_at}${p.method ? ` by ${p.method}` : ''}` : ''}
                                         </div>

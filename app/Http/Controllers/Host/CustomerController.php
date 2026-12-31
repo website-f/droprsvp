@@ -6,8 +6,10 @@ use App\Http\Controllers\Controller;
 use App\Models\EmailConsent;
 use App\Models\Event;
 use App\Models\Order;
+use App\Services\PayoutService;
 use App\Support\AttendeeDirectory;
 use App\Support\Cities;
+use App\Support\CountryRates;
 use App\Support\Csv;
 use App\Support\CustomFields;
 use App\Support\Dates;
@@ -71,9 +73,16 @@ class CustomerController extends Controller
                 'tickets' => (int) $totals->tickets,
                 'spent' => round((float) $totals->spent, 2),
             ],
+            'currency' => $this->currency($request, $event),
             'filters' => ['q' => $q, 'event' => $event?->slug ?? '', 'sort' => $sort],
             'events' => $events->map(fn ($e) => ['value' => $e->slug, 'label' => $e->title])->values(),
         ]);
+    }
+
+    /** What "spent" is in: the chosen event's currency, else the organizer's own. */
+    private function currency(Request $request, ?Event $event): string
+    {
+        return $event ? CountryRates::forEvent($event)['currency'] : app(PayoutService::class)->currencyFor($request->user());
     }
 
     /** The same list (with the same filters) as a CSV, streamed row by row. */
@@ -87,10 +96,12 @@ class CustomerController extends Controller
 
         $name = 'customers'.($event ? '-'.$event->slug : '').'-'.now()->format('Y-m-d').'.csv';
 
-        return response()->streamDownload(function () use ($ids, $event, $q, $titles, $organizerIds) {
+        $currency = CountryRates::symbol($this->currency($request, $event));
+
+        return response()->streamDownload(function () use ($ids, $event, $q, $titles, $organizerIds, $currency) {
             $out = fopen('php://output', 'w');
             fwrite($out, "\xEF\xBB\xBF"); // Excel reads UTF-8 names correctly with a BOM
-            fputcsv($out, ['Name', 'Email', 'Phone', 'City', 'Gender', 'Age', 'Orders', 'Tickets', 'Total spent (RM)', 'Events', 'First purchase', 'Last purchase', 'Gets your emails']);
+            fputcsv($out, ['Name', 'Email', 'Phone', 'City', 'Gender', 'Age', 'Orders', 'Tickets', "Total spent ({$currency})", 'Events', 'First purchase', 'Last purchase', 'Gets your emails']);
 
             // A page at a time, so thousands of customers never sit in memory at once.
             DB::query()->fromSub($this->grouped($ids, $event?->id, $q), 'c')

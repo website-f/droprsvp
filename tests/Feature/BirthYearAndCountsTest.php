@@ -78,7 +78,7 @@ class BirthYearAndCountsTest extends TestCase
     public function test_membership_reads_sensibly_for_a_new_account(): void
     {
         $this->assertSame('Joined this month', Profile::membershipLabel(now()->subDays(3)));
-        $this->assertSame('3 months on DropRSVP', Profile::membershipLabel(now()->subMonths(3)));
+        $this->assertSame('3 months on DropRSVP', Profile::membershipLabel(now()->subMonthsNoOverflow(3)));
         $this->assertSame('1 year on DropRSVP', Profile::membershipLabel(now()->subYear()));
     }
 
